@@ -44,3 +44,7 @@ www.bilibili.com_cookies.txt
 
 # --- 消融实验 LLM 产物（可由脚本重算生成）---
 experiments/ablation/out/
+
+# --- 健全性实验产物（脚本可重算）---
+experiments/sanity/matrix_out/
+experiments/sanity/variance_out/
