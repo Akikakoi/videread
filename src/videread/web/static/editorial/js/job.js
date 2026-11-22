@@ -152,6 +152,9 @@ function renderActions(job){
     a.textContent = label;
     return a;
   };
+  const back = mk("回到编辑部", "/editorial");
+  const backFirst = job.state === "done" && !!job.run_id;
+  if(backFirst) box.appendChild(back);
   if(job.state === "done" && job.run_id){
     /* 新标签页翻开全文，工单页留在原地 */
     const read = mk("翻开全文 →", "/read/" + encodeURIComponent(job.run_id));
@@ -160,7 +163,6 @@ function renderActions(job){
       window.open(read.href, "_blank");
     });
     box.appendChild(read);
-    box.appendChild(mk("原样打开", "/report/" + encodeURIComponent(job.run_id)));
   }
   if(job.state === "queued" || job.state === "running"){
     const b = document.createElement("button");
@@ -179,7 +181,7 @@ function renderActions(job){
     });
     box.appendChild(b);
   }
-  box.appendChild(mk("回到编辑部", "/editorial"));
+  if(!backFirst) box.appendChild(back);
 }
 
 function renderMeta(job){

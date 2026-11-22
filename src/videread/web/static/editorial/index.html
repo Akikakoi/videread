@@ -80,6 +80,14 @@
           <span>默认带视频截图</span>
           <label class="switch"><input type="checkbox" id="st-def-frames"><span class="knob"></span>默认开启</label>
         </div>
+        <div class="st-field">
+          <span>目录悬停预览</span>
+          <label class="switch" title="悬停往期目录时，在指针旁浮出这一期的导语与前四节"><input type="checkbox" id="st-def-preview" checked><span class="knob"></span>开启</label>
+        </div>
+        <div class="st-field">
+          <span>目录封面缩略图</span>
+          <label class="switch" title="往期目录每行左侧显示对应 B 站视频的封面；关闭后不再请求封面"><input type="checkbox" id="st-def-covers" checked><span class="knob"></span>开启</label>
+        </div>
       </div>
       <p class="st-note" id="st-gen-note"></p>
       <div class="dlg-actions">
@@ -319,7 +327,20 @@
   <a href="#feature" data-spy="feature"><span>本期特稿</span><span class="dot"></span></a>
   <a href="#toc" data-spy="toc"><span>往期目录</span><span class="dot"></span></a>
   <a href="#stats" data-spy="stats"><span>印务统计</span><span class="dot"></span></a>
+  <button type="button" class="side-top" id="side-top" title="回到页首" aria-label="回到页首"><span>回到顶部</span><span class="arrow" aria-hidden="true">↑</span></button>
 </nav>
+
+<!-- 往期目录悬停预览：由 index.js 填充，纯展示、不接收指针事件 -->
+<div class="toc-preview" id="toc-preview" aria-hidden="true">
+  <div class="tp-head">
+    <span class="tp-kicker" id="tp-kicker"></span>
+    <span class="tp-mark" id="tp-mark"></span>
+  </div>
+  <p class="tp-title" id="tp-title"></p>
+  <p class="tp-lead" id="tp-lead" hidden></p>
+  <ol class="tp-sections" id="tp-sections"></ol>
+  <p class="tp-meta" id="tp-meta"></p>
+</div>
 
 <script src="/static/editorial/js/common.js"></script>
 <script src="/static/editorial/js/index.js"></script>

@@ -626,6 +626,231 @@ function tagOf(item){
   return '<span class="tag' + (item.favorite ? "" : " gray") + '">' + esc(structureZh(item.profile)) + '</span>';
 }
 
+/* ================= 往期目录 · 跟手预览 =================
+   悬停目录行时，在指针旁浮出一张「校样卡」：期号、标题、导语、前四节与页脚元信息。
+   卡片固定定位且 pointer-events:none，不挡行内的收藏 / 删除 / 勾选；指针初次进入
+   目录直接钉在指针旁（不从屏幕角落飞入），行与行之间才做平滑跟随。
+   reduced-motion 下不跟手，钉在悬停行右侧；触屏设备由 CSS 整体隐藏。 */
+const TP_GAP = 22, TP_EDGE = 12;
+const TP_FINE = matchMedia("(hover:hover) and (pointer:fine)");
+const TP_REDUCE = matchMedia("(prefers-reduced-motion: reduce)");
+const tocIndex = new Map();   /* run_id → 列表项，预览直接读这份快照 */
+const tocDetail = new Map();  /* run_id → /api/runs/{run_id} 详情缓存 */
+let tpEl = null, tpRow = null, tpTimer = 0, tpHeight = 240, tpWidth = 300, tpScrollAt = 0;
+let tpX = 0, tpY = 0, tpTx = 0, tpTy = 0, tpRaf = 0, tpLast = 0;
+let tpEnabled = true;
+let coversEnabled = true;  /* 目录封面缩略图开关；存 videread.defaults.covers */
+
+const tpCard = () => tpEl || (tpEl = $("#toc-preview"));
+
+function tocPreviewHide(){
+  clearTimeout(tpTimer);
+  tpTimer = 0;
+  cancelAnimationFrame(tpRaf);
+  tpRaf = 0;
+  tpRow = null;
+  if(tpEl) tpEl.classList.remove("on");
+}
+
+function tpPlace(x, y){
+  const card = tpCard();
+  let left = x + TP_GAP;
+  /* 指针贴近视口右缘时翻到左侧，上下再钳进视口，保证整张卡可见 */
+  if(left + tpWidth > innerWidth - TP_EDGE) left = x - tpWidth - TP_GAP;
+  left = Math.max(TP_EDGE, Math.min(left, innerWidth - tpWidth - TP_EDGE));
+  const top = Math.max(TP_EDGE, Math.min(y - 26, innerHeight - tpHeight - TP_EDGE));
+  card.style.translate = Math.round(left) + "px " + Math.round(top) + "px";
+}
+
+function tpPin(row){
+  const card = tpCard();
+  const r = row.getBoundingClientRect();
+  let left = r.right + 16;
+  if(left + tpWidth > innerWidth - TP_EDGE) left = r.left - tpWidth - 16;
+  left = Math.max(TP_EDGE, Math.min(left, innerWidth - tpWidth - TP_EDGE));
+  const top = Math.max(TP_EDGE, Math.min(r.top + r.height / 2 - tpHeight / 2, innerHeight - tpHeight - TP_EDGE));
+  card.style.translate = Math.round(left) + "px " + Math.round(top) + "px";
+}
+
+function tpSettle(){
+  tpHeight = tpCard().offsetHeight || tpHeight;
+  if(tpRow && TP_REDUCE.matches) tpPin(tpRow);
+  else tpPlace(tpX, tpY);
+}
+
+function tpTick(now){
+  tpRaf = 0;
+  /* 后台标签页回来时 dt 会很大，封顶防止卡片瞬移 */
+  const dt = Math.min(Math.max(now - tpLast, 1), 64);
+  tpLast = now;
+  const k = 1 - Math.pow(1 - 0.2, dt / 16.7);
+  tpX += (tpTx - tpX) * k;
+  tpY += (tpTy - tpY) * k;
+  tpPlace(tpX, tpY);
+  if(Math.abs(tpTx - tpX) + Math.abs(tpTy - tpY) > 0.5) tpRaf = requestAnimationFrame(tpTick);
+}
+
+function tpAim(e, snap){
+  tpTx = e.clientX;
+  tpTy = e.clientY;
+  if(snap){
+    tpX = tpTx;
+    tpY = tpTy;
+    tpPlace(tpX, tpY);
+    return;
+  }
+  if(!tpRaf){
+    tpLast = performance.now();
+    tpRaf = requestAnimationFrame(tpTick);
+  }
+}
+
+function tpFill(row, item){
+  const no = row.querySelector(".no");
+  $("#tp-kicker").textContent = "PROOF · No." + (no ? no.textContent : "");
+  const feature = item.run_id === currentRunId;
+  const mark = $("#tp-mark");
+  mark.textContent = feature ? "本期特稿" : (item.has_report ? "" : "未完成");
+  mark.classList.toggle("hot", feature);
+  $("#tp-title").textContent = item.title || item.run_id;
+  const lead = $("#tp-lead");
+  /* 详情未回来前先立骨架；未完成的期不请求详情，直接给一句去处 */
+  lead.textContent = item.has_report ? "" : "这一期还没有生成报告，点开特稿可「继续解析」。";
+  lead.hidden = !lead.textContent;
+  $("#tp-sections").innerHTML = "";
+  $("#tp-meta").textContent = [
+    item.sections ? item.sections + " 节" : "",
+    item.duration_text || "",
+    structureZh(item.profile),
+    item.generated_at || ""
+  ].filter(Boolean).join(" · ");
+}
+
+function tpFillDetail(d){
+  const lead = $("#tp-lead");
+  const text = (d.lead || d.subtitle || "").trim();
+  lead.textContent = text;
+  lead.hidden = !text;
+  const secs = d.sections_detail || [];
+  const shown = secs.slice(0, 4);
+  $("#tp-sections").innerHTML = shown.map((s, i) =>
+    '<li><span class="tp-sec-no">' + String(i + 1).padStart(2, "0") + '</span>' +
+    '<span class="tp-sec-h">' + esc(s.heading || "") + '</span>' +
+    '<span class="tp-sec-time">' + esc(s.time_range || "") + '</span></li>').join("") +
+    (secs.length > shown.length ? '<li class="tp-sec-more">另 ' + (secs.length - shown.length) + ' 节 …</li>' : "");
+}
+
+function tpLoad(runId, item){
+  clearTimeout(tpTimer);
+  if(!item.has_report){ tpSettle(); return; }
+  const cached = tocDetail.get(runId);
+  if(cached){
+    tpFillDetail(cached);
+    tpSettle();
+    return;
+  }
+  /* 120ms 防抖：快速扫过整列时，只有真正停留的那一行才会发请求 */
+  tpTimer = setTimeout(async () => {
+    let d = null;
+    if(OFFLINE){
+      d = SAMPLE.details[runId] || null;
+    }else{
+      try{ d = await jfetch("/api/runs/" + encodeURIComponent(runId)); }
+      catch(err){ d = null; }
+    }
+    if(!d) return;
+    tocDetail.set(runId, d);
+    if(!tpRow || tpRow.dataset.run !== runId) return; /* 指针已换行或离场 */
+    tpFillDetail(d);
+    tpSettle();
+  }, 120);
+}
+
+function tocPreviewShow(e, row, item){
+  const fresh = !tpRow;
+  tpRow = row;
+  tpFill(row, item);
+  const card = tpCard();
+  card.classList.add("on");
+  tpWidth = card.offsetWidth || tpWidth;
+  tpHeight = card.offsetHeight || tpHeight;
+  if(TP_REDUCE.matches) tpPin(row);
+  else tpAim(e, fresh);
+  tpLoad(row.dataset.run, item);
+}
+
+function tocPreviewOver(e){
+  if(!tpEnabled || !TP_FINE.matches){ tocPreviewHide(); return; }
+  /* 滚轮滑过整列时行会从指针下经过并触发 pointerover，刚滚过就不要再浮出 */
+  if(performance.now() - tpScrollAt < 150) return;
+  const row = e.target.closest("#toc-list a[data-run]");
+  if(!row || e.target.closest(".fav, .del, .pick")){ tocPreviewHide(); return; }
+  const item = tocIndex.get(row.dataset.run);
+  if(!item){ tocPreviewHide(); return; }
+  if(row === tpRow) return;
+  tocPreviewShow(e, row, item);
+}
+
+/* 指针在同一行里移动时 pointerover 不会再触发；跟随目标交给 pointermove 持续更新。
+   卡片收起后 pointermove 也负责在滚动停稳后把预览重新叫回来。 */
+function tocPreviewMove(e){
+  if(!tpEnabled || !TP_FINE.matches) return;
+  if(tpRow){
+    if(!TP_REDUCE.matches) tpAim(e, false);
+    return;
+  }
+  if(performance.now() - tpScrollAt < 150) return;
+  const row = e.target.closest("#toc-list a[data-run]");
+  if(!row || e.target.closest(".fav, .del, .pick")) return;
+  const item = tocIndex.get(row.dataset.run);
+  if(item) tocPreviewShow(e, row, item);
+}
+
+(function wireTocPreview(){
+  const list = $("#toc-list");
+  if(!list || !tpCard()) return;
+  list.addEventListener("pointerover", tocPreviewOver);
+  list.addEventListener("pointermove", tocPreviewMove);
+  list.addEventListener("pointerleave", tocPreviewHide);
+  /* 滚动时行位置与固定卡片脱节，直接收起；下次指针扫过再浮出 */
+  addEventListener("scroll", () => {
+    tpScrollAt = performance.now();
+    if(tpRow) tocPreviewHide();
+  }, {passive: true});
+  addEventListener("resize", () => { if(tpRow) tocPreviewHide(); }, {passive: true});
+  addEventListener("blur", () => { if(tpRow) tocPreviewHide(); });
+})();
+
+/* 设置 · 通用页签里的「目录悬停预览」开关；关掉时立即收卡并不再响应悬停 */
+function setTocPreviewEnabled(on){
+  tpEnabled = !!on;
+  if(!tpEnabled) tocPreviewHide();
+}
+
+/* 封面开关：立即收起 / 恢复已有缩略图，并让后续重绘按新状态渲染。
+   关掉时把 img 的 src 摘掉，避免继续挂着已发出的请求；重新打开再按 run_id 补回。 */
+function setCoversEnabled(on){
+  coversEnabled = !!on;
+  document.documentElement.classList.toggle("no-covers", !coversEnabled);
+  const rows = document.querySelectorAll("#toc-list a[data-run]");
+  if(coversEnabled && rows.length && !document.querySelector("#toc-list .cover-img")){
+    /* 页面本就是在关闭状态下载入的，目录里根本没有缩略图节点，重绘一次补上 */
+    loadRuns(null, true);
+    return;
+  }
+  rows.forEach(a => {
+    const img = a.querySelector(".cover-img");
+    if(!img) return;
+    if(coversEnabled){
+      if(!img.getAttribute("src")){
+        img.src = "/api/runs/" + encodeURIComponent(a.dataset.run) + "/cover";
+      }
+    }else{
+      img.removeAttribute("src");
+    }
+  });
+}
+
 function setPager(page, pages, total, enabled){
   $("#pg-pages").textContent = pages;
   $("#pg-total").textContent = total;
@@ -638,6 +863,8 @@ function setPager(page, pages, total, enabled){
 async function loadRuns(page, silent){
   if(page) state.page = page;
   const list = $("#toc-list");
+  tocPreviewHide();
+  tocIndex.clear();
   if(!silent) list.innerHTML = '<li><p class="skeleton">正在翻检档案…</p></li>';
 
   const note = $("#search-note");
@@ -653,6 +880,7 @@ async function loadRuns(page, silent){
       note.style.display = "block";
       note.innerHTML = "演示模式 · 全文检索在启动本地服务后可用";
       list.innerHTML = SAMPLE.runs.map((r, i) => rowOf(r, i)).join("");
+      SAMPLE.runs.forEach(x => tocIndex.set(x.run_id, x));
       $("#toc-hint").textContent = "共 " + SAMPLE.runs.length + " 期";
       setPager(1, 1, SAMPLE.runs.length, false);
       $("#prev-page").disabled = $("#next-page").disabled = true;
@@ -693,6 +921,7 @@ async function loadRuns(page, silent){
     if(state.fav) rows = rows.filter(x => x.favorite);
     if(state.q) rows = rows.filter(x => (x.title + x.uploader + x.bvid).toLowerCase().includes(state.q.toLowerCase()));
     list.innerHTML = rows.length ? rows.map((x, i) => rowOf(x, i)).join("") : '<li><p class="skeleton">没有匹配的期数</p></li>';
+    rows.forEach(x => tocIndex.set(x.run_id, x));
     $("#toc-hint").textContent = "演示数据";
     setPager(1, 1, rows.length, false);
     $("#prev-page").disabled = $("#next-page").disabled = true;
@@ -702,6 +931,7 @@ async function loadRuns(page, silent){
     return;
   }
   const runs = r.runs || [];
+  runs.forEach(x => tocIndex.set(x.run_id, x));
   list.innerHTML = runs.length ? runs.map((x, i) => rowOf(x, i)).join("") :
     '<li><p class="skeleton">' + (state.fav ? "还没有收藏任何一期" : "报告库还是空的，先去「投印新篇」解析一个视频") + '</p></li>';
   $("#toc-hint").textContent = "共 " + fmtNum(r.total) + " 期";
@@ -724,8 +954,14 @@ function rowOf(item, i){
   /* 正在作为「本期特稿」展示的那一期：行加标记类 + 实心徽标，方便一眼定位 */
   const isFeature = item.run_id === currentRunId;
   if(item.has_report) pickFrames.set(item.run_id, !!item.has_frames);
+  /* 封面按行懒加载：服务端首次请求时抓 B 站封面并落盘，失败由 error 事件隐去 */
+  const cover = (OFFLINE || !coversEnabled) ? "" :
+    '<span class="cover" aria-hidden="true"><img class="cover-img" src="/api/runs/' +
+    encodeURIComponent(item.run_id) + '/cover" alt="" loading="lazy" decoding="async" ' +
+    'title="B 站视频封面"></span>';
   return '<li' + (isFeature ? ' class="feature-now"' : "") + '><a href="#" data-run="' + esc(item.run_id) + '">' +
     (item.has_report ? '<button class="pick" type="button" data-pick-run="' + esc(item.run_id) + '" data-frames="' + (item.has_frames ? "1" : "0") + '" aria-pressed="false" aria-label="选中这一期" title="选中这一期"></button>' : "") +
+    cover +
     '<span class="no">' + String(no).padStart(2, "0") + '</span>' +
     '<span class="t">' + esc(item.title) + '<small>' + esc(item.uploader || "—") + ' · ' + esc(item.generated_at || "") + '</small></span>' +
     '<span class="dots"></span>' +
@@ -1337,6 +1573,15 @@ $("#full-switch").addEventListener("change", e => {
 $("#prev-page").addEventListener("click", () => { state.scrollAfterLoad = true; loadRuns(state.page - 1); });
 $("#next-page").addEventListener("click", () => { state.scrollAfterLoad = true; loadRuns(state.page + 1); });
 
+/* 封面取不到（本地文件、视频下架、离线演示）就收起缩略图，行高与其余条目一致。
+   error 不冒泡，用捕获挂在列表容器上一次即可，翻页重绘也不必重绑。 */
+$("#toc-list").addEventListener("error", e => {
+  const img = e.target;
+  if(img && img.classList && img.classList.contains("cover-img") && img.parentElement){
+    img.parentElement.classList.add("failed");
+  }
+}, true);
+
 /* 跳页输入框：回车执行，change 时夹回有效范围 */
 $("#jump-page").addEventListener("keydown", e => {
   if(e.key !== "Enter") return;
@@ -1366,6 +1611,8 @@ addEventListener("scroll", () => {
 /* ================= 右侧悬浮目录（scrollspy） ================= */
 const spyIds = ["submit", "feature", "toc", "stats"];
 const spyEls = spyIds.map(id => document.getElementById(id));
+const sideTop = $("#side-top");
+const SIDE_TOP_AT = 240;
 function updateSpy(){
   const doc = document.documentElement;
   let cur = "";
@@ -1376,10 +1623,14 @@ function updateSpy(){
   if(scrollY + innerHeight >= doc.scrollHeight - 4) cur = spyIds[spyIds.length - 1];
   document.querySelectorAll(".side-nav a[data-spy]").forEach(a =>
     a.classList.toggle("on", a.dataset.spy === cur));
+  /* 回到顶部：滑过一段距离才淡入，停在页首时不占视线（用 visibility 保留占位，目录不跳动） */
+  sideTop.classList.toggle("show", scrollY > SIDE_TOP_AT);
 }
 addEventListener("scroll", updateSpy, {passive: true});
 addEventListener("resize", updateSpy);
 updateSpy();
+/* 悬浮目录里的回到顶部：不用锚点，避免把 #top 写进地址栏影响刷新定位 */
+sideTop.addEventListener("click", () => scrollTo({top: 0, behavior: scrollBehavior()}));
 
 const io = new IntersectionObserver(es => {
   es.forEach(e => { if(e.isIntersecting){ e.target.classList.add("in"); io.unobserve(e.target); } });
@@ -1819,6 +2070,9 @@ function applyDefaultsToForm(){
     const fs = $("#frames-switch");
     if(fs) fs.checked = d.frames;
   }
+  /* 未保存过默认值时保持开启，与旧版行为一致 */
+  setTocPreviewEnabled(d.preview !== false);
+  setCoversEnabled(d.covers !== false);
 }
 
 function syncThemeSeg(){
@@ -1833,6 +2087,10 @@ function syncGeneralPane(){
   document.querySelectorAll("#st-lang-seg .mode").forEach(x => x.classList.toggle("on", (x.dataset.dlang || "") === (d.lang || "zh")));
   const fs = $("#st-def-frames");
   if(fs) fs.checked = !!d.frames;
+  const pv = $("#st-def-preview");
+  if(pv) pv.checked = d.preview !== false;
+  const cv = $("#st-def-covers");
+  if(cv) cv.checked = d.covers !== false;
   const note = $("#st-gen-note");
   if(note){ note.textContent = ""; note.className = "st-note"; }
 }
@@ -1862,11 +2120,13 @@ $("#st-gen-save").addEventListener("click", () => {
     lang: lb ? lb.dataset.dlang : "zh",
     label: lb ? (lb.dataset.dlabel || "中文") : "中文",
     frames: !!($("#st-def-frames") && $("#st-def-frames").checked),
+    preview: !!($("#st-def-preview") && $("#st-def-preview").checked),
+    covers: !!($("#st-def-covers") && $("#st-def-covers").checked),
   };
   try{ localStorage.setItem("videread.defaults", JSON.stringify(d)); }catch(e){}
   applyDefaultsToForm();
   const note = $("#st-gen-note");
-  if(note){ note.textContent = "已保存，投印表单已套用这些默认值"; note.className = "st-note ok"; }
+  if(note){ note.textContent = "已保存，投印表单、目录预览与封面缩略图已套用"; note.className = "st-note ok"; }
   toast("设置已保存");
 });
 
