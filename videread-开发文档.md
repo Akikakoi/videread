@@ -184,6 +184,7 @@ videread/
 | `report.pdf/png/md` | 按需导出的文档 / 长图 / 纯文字       | 是              |
 | `qa.jsonl`         | 报告内问答历史（仅 Web 问答产生）      | 是              |
 | `run.mode`         | 本次阅读模式标记（切换模式时清正文）      | —              |
+| `run.model_write`  | 写作模型标记（`端点::模型`，换模型 / 厂商时清正文） | —              |
 | `run.trace.jsonl`  | 分阶段耗时 / 用量 / 错误          | 是              |
 
 > `run-id` 建议用 `{bvid}-{hash8}`，保证同一视频多次运行落到同一目录，天然实现缓存复用。
@@ -594,7 +595,7 @@ def delete_history(run_dir, index) -> dict | None      # 按读取顺序删一�
 | `GET /api/runs/{run_id}/pdf` / `png` | Edge / Chrome 无头导出 PDF / 竖长图，产物缓存在 run 目录 |
 | `POST /api/runs/export` | 批量导出 ZIP（md / pdf / png）；带截图的报告导出 md 时整批拒绝 |
 | `POST /api/probe` | 提交前预检：时长 / 分P / 付费 / 已解析记录 |
-| `POST /api/jobs` | 提交任务（FIFO，队列上限 10）；返回 `job_id` |
+| `POST /api/jobs` | 提交任务（FIFO，队列上限 10）；`lang` 选报告语言、`model_write` + `llm_base_url` 按次覆盖写作模型及其厂商端点（留空跟随设置；Key 服务端按端点取）；返回 `job_id` |
 | `POST /api/jobs/{job_id}/cancel` | 请求取消，在最近检查点停止 |
 | `GET /api/jobs/{job_id}` | 任务快照：状态 / 阶段 / 日志 / `seq` / 报告地址 |
 | `GET /api/jobs/{job_id}/events?after=N` | SSE 事件流；`after` 为快照 `seq`，只回放增量，避免日志重复 |
@@ -913,7 +914,7 @@ def retry(fn, *, attempts=3, base=1.0, jitter=0.2): ...
 | 规范化 | `transcript.jsonl` + `transcript.md`，且 `transcript.version` 与当前派生规则一致 | 跳过规范化；版本不符时免费重建一次 |
 | 结构规划 | `outline.json`（`lang` 与本次一致） | 跳过 LLM #1 |
 | 截图 | `frames/sN.jpg` 已存在 | 跳过该节抽帧 |
-| 逐节写作 | `sections/s*.html` 全部存在且语言标记一致 | 跳过 LLM #2；部分存在则只补缺失的节 |
+| 逐节写作 | `sections/s*.html` 全部存在且语言标记一致；`run.model_write` 与本次「端点::模型」一致 | 跳过 LLM #2；部分存在则只补缺失的节；换模型或厂商时整批重写 |
 | 渲染 | `report.html` 存在，且不早于 `outline.json` / `sections/*` / 帧数 | 跳过渲染 |
 
 > 远端阶段 1 命中 `meta.json` 前，会先校验其中 `url` 与本次请求的规范 URL 是否一致；不一致（例如 run 目录被别的视频复用、或同名样本残留）则视为未命中，重新抓取元信息并落到新 run 目录，避免张冠李戴。
