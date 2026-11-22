@@ -512,6 +512,68 @@ def fetch_video_info(url: str, settings: Settings | None = None) -> VideoInfo | 
     )
 
 
+def fetch_cover(bvid: str, settings: Settings | None = None) -> tuple[bytes, str] | None:
+    """取 B 站视频封面：`(图片字节, 扩展名)`，失败返回 None。
+
+    封面地址来自公开的 view 接口；图片 CDN 有防盗链，必须由服务端带
+    Referer 下载后转给前端，不能把 CDN 地址直接塞进 <img src>。
+    只接受 bilibili / hdslb 域的图片地址，避免接口返回值把请求带去别处。
+    """
+    bvid = (bvid or "").strip()
+    if not re.fullmatch(r"BV[0-9A-Za-z]{10}", bvid):
+        return None
+    data = _view_data("https://www.bilibili.com/video/" + bvid, settings)
+    if data is None:
+        return None
+    pic = str(data.get("pic") or "").strip()
+    if pic.startswith("//"):
+        pic = "https:" + pic
+    elif pic.startswith("http://"):
+        pic = "https://" + pic[len("http://") :]
+    host = (urlsplit(pic).hostname or "").lower()
+    if not (host == "bilibili.com" or host.endswith(".bilibili.com")
+            or host == "hdslb.com" or host.endswith(".hdslb.com")):
+        return None
+    # 目录缩略图只要 320×180：部分封面原图是 3MB 以上的 PNG，直下既慢又占盘。
+    # B 站 CDN 的路径参数能直接回一张 WebP 小图（已有加工参数的地址不再追加）。
+    parts = urlsplit(pic)
+    if "@" not in parts.path.rsplit("/", 1)[-1]:
+        pic = urlunsplit((
+            parts.scheme, parts.netloc,
+            parts.path + "@320w_180h_1c.webp", parts.query, parts.fragment,
+        ))
+
+    settings = settings or get_settings()
+    try:
+        with httpx.Client(
+            timeout=httpx.Timeout(_VIEW_TIMEOUT_SEC),
+            proxy=settings.proxy,
+            follow_redirects=True,
+            headers={
+                "User-Agent": "Mozilla/5.0 (videread)",
+                "Referer": "https://www.bilibili.com/",
+            },
+        ) as client:
+            response = client.get(pic)
+        response.raise_for_status()
+        content_type = (response.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+        if not content_type.startswith("image/"):
+            return None
+        blob = response.content
+        if not 100 < len(blob) <= 8 * 1024 * 1024:
+            return None
+        suffix = {
+            "image/jpeg": ".jpg",
+            "image/png": ".png",
+            "image/webp": ".webp",
+        }.get(content_type)
+        if suffix is None:
+            return None
+    except (httpx.HTTPError, ValueError):
+        return None
+    return blob, suffix
+
+
 def fetch_meta(
     url: str,
     settings: Settings | None = None,

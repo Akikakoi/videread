@@ -34,7 +34,7 @@ from ..config import get_settings
 from ..errors import UsageError, VidereadError
 from ..report import qa
 from .. import usersettings
-from . import batch_export, library, probe
+from . import batch_export, covers, library, probe
 from .jobs import Job, JobBusy, JobManager
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -442,6 +442,24 @@ def create_app(
             favorites_only=bool(fav),
         )
         return {"out_root": str(out_root), **result}
+
+    @app.get("/api/runs/{run_id}/cover")
+    def api_run_cover(run_id: str) -> Response:
+        """按需返回视频封面：首次请求抓取并缓存到 run 目录，失败回 404。
+
+        目录缩略图逐条加载这里；前端见到 404 就隐去缩略图，不必先等
+        `/api/runs` 返回字段，也不会让本地文件 / 失效视频拖慢列表。
+        """
+        if library.safe_run_dir(out_root, run_id) is None:
+            raise HTTPException(status_code=404, detail="未找到该 run")
+        path = covers.ensure_cover(out_root, run_id, settings=get_settings())
+        if path is None:
+            return Response(status_code=404)
+        return FileResponse(
+            path,
+            media_type=covers.media_type(path),
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
 
     @app.get("/api/search")
     def api_search(q: str = "") -> dict:
