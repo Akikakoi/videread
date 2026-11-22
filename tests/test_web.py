@@ -136,6 +136,8 @@ def fake_pipeline(report_body: str = REPORT_HTML, run_id: str = RUN_ID):
         frames: bool | None = None,
         fresh_dir: bool = False,
         report_lang: str | None = None,
+        llm_model_write: str | None = None,
+        llm_base_url: str | None = None,
         cancel_check=None,
         progress=print,
     ) -> Path:
@@ -160,6 +162,24 @@ def test_config_reports_effective_asr_model(tmp_path: Path, monkeypatch: pytest.
         body = client.get("/api/config").json()
     assert body["asr_model"] == "paraformer-realtime-v2"
     assert body["frames"] is False
+
+
+def test_settings_exposes_env_keyed_endpoint_without_leaking_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """写作模型菜单按端点过滤：.env 配好的小米端点可见，但 Key 不回传。"""
+    from videread import usersettings
+
+    monkeypatch.setattr(usersettings, "SETTINGS_FILE", tmp_path / ".llm-settings.json")
+    base = "https://api.xiaomimimo.com/v1"
+    monkeypatch.setenv("LLM_BASE_URL", base)
+    monkeypatch.setenv("LLM_API_KEY", "sk-mimo-env-0000")
+
+    with TestClient(create_app(tmp_path)) as client:
+        body = client.get("/api/settings").json()
+
+    assert base in body["available_endpoints"]
+    assert "sk-mimo-env-0000" not in json.dumps(body, ensure_ascii=False)
 
 
 # ----------------------------------------------------------------- 报告库
@@ -831,9 +851,48 @@ def test_create_job_rejects_bad_input(tmp_path: Path):
     with TestClient(create_app(tmp_path)) as client:
         empty = client.post("/api/jobs", json={"url": "   "})
         bad_mode = client.post("/api/jobs", json={"url": URL, "mode": "epic"})
+        bad_base = client.post(
+            "/api/jobs", json={"url": URL, "llm_base_url": "ftp://vendor.example"}
+        )
 
     assert empty.status_code == 400
     assert bad_mode.status_code == 400
+    assert bad_base.status_code == 400
+
+
+def test_create_job_carries_writing_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """投印页选的写作模型与厂商端点随任务下发；留空则跟随设置。"""
+    seen: list[tuple[str | None, str | None]] = []
+    inner = fake_pipeline()
+
+    def _pipeline(url, *, llm_model_write=None, llm_base_url=None, **kwargs):
+        seen.append((llm_model_write, llm_base_url))
+        return inner(url, **kwargs)
+
+    monkeypatch.setattr(jobs, "pipeline_run", _pipeline)
+    with TestClient(create_app(tmp_path)) as client:
+        created = client.post(
+            "/api/jobs",
+            json={
+                "url": URL,
+                "model_write": "  model-x  ",
+                "llm_base_url": " https://vendor.example/v1/ ",
+            },
+        )
+        assert created.status_code == 200
+        job_id = created.json()["job_id"]
+        deadline = time.monotonic() + 5
+        while client.get(f"/api/jobs/{job_id}").json()["state"] != "done":
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        default = client.post("/api/jobs", json={"url": URL + "?p=2"})
+        assert default.status_code == 200
+        deadline = time.monotonic() + 5
+        while client.get(f"/api/jobs/{default.json()['job_id']}").json()["state"] != "done":
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+
+    assert seen == [("model-x", "https://vendor.example/v1"), (None, None)]
 
 
 def test_job_manager_runs_pipeline_and_emits_events(

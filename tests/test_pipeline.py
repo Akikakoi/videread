@@ -691,6 +691,31 @@ def test_sync_mode_invalidates_sections_on_change(tmp_path: Path):
     assert (run_dir / "run.mode").read_text(encoding="utf-8").strip() == "brief"
 
 
+def test_sync_writing_model_invalidates_sections_on_change(tmp_path: Path):
+    """写作模型变化清空正文片段；历史 run 显式选模型时也会重写一次。"""
+    run_dir = _seed_run(tmp_path)
+    base = "https://api.deepseek.com/v1"
+    assert pipeline._sync_writing_model(run_dir, "deepseek-chat", base_url=base, explicit=False) is False
+    assert (run_dir / "sections" / "s1.html").is_file()
+
+    assert pipeline._sync_writing_model(run_dir, "deepseek-reasoner", base_url=base, explicit=True) is True
+    assert not (run_dir / "sections").exists()
+    assert (run_dir / "run.model_write").read_text(encoding="utf-8").strip() == base + "::deepseek-reasoner"
+
+    _write(run_dir / "sections" / "s1.html", "<p>新模型正文</p>\n")
+    assert pipeline._sync_writing_model(run_dir, "deepseek-reasoner", base_url=base, explicit=True) is False
+    assert (run_dir / "sections" / "s1.html").is_file()
+
+    # 同模型名但换厂商：端点不同也要重写
+    assert pipeline._sync_writing_model(run_dir, "deepseek-reasoner", base_url="https://other.example/v1", explicit=True) is True
+    assert not (run_dir / "sections").exists()
+
+    # 没有标记的历史 run：显式指定模型必须生效，不能照抄旧片段
+    legacy = _seed_run(tmp_path / "legacy")
+    assert pipeline._sync_writing_model(legacy, "model-x", base_url=base, explicit=True) is True
+    assert not (legacy / "sections").exists()
+
+
 def _fake_writer_client(text: str):
     """逐节写作的最小假客户端：只实现 _stage_sections 会用到的方法。"""
 
@@ -772,6 +797,85 @@ def test_legacy_run_same_mode_keeps_sections(tmp_path: Path, monkeypatch: pytest
     assert (run_dir / "run.mode").read_text(encoding="utf-8").strip() == "standard"
 
 
+def test_explicit_writing_model_reaches_settings_and_rerenders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """投印页选的写作模型覆盖配置，并让旧正文片段失效后重写。"""
+    run_dir = _seed_run(tmp_path)
+    seen: dict[str, object] = {}
+    real_get_settings = pipeline.get_settings
+
+    def _get_settings(**kwargs: object):
+        seen.update(kwargs)
+        return real_get_settings(**kwargs)
+
+    monkeypatch.setattr(pipeline, "get_settings", _get_settings)
+    monkeypatch.setattr(pipeline, "LlmClient", _fake_writer_client("换模型重写"))
+
+    report = run(
+        URL,
+        out_root=tmp_path,
+        progress=lambda _msg: None,
+        llm_model_write="model-x",
+    )
+
+    assert seen.get("llm_model_write") == "model-x"
+    expected = get_settings().llm_base_url + "::model-x"
+    assert (run_dir / "run.model_write").read_text(encoding="utf-8").strip() == expected
+    assert "换模型重写" in report.read_text(encoding="utf-8")
+
+
+def test_writing_model_vendor_uses_saved_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """换厂商选写作模型：服务端按端点取 Key，逐节写作拿到该端点配置。"""
+    run_dir = _seed_run(tmp_path)
+    vendor_base = "https://vendor.example/v1"
+    monkeypatch.setattr(
+        pipeline.usersettings,
+        "key_for_base_url",
+        lambda base, **_kwargs: "sk-vendor" if base == vendor_base else "",
+    )
+    seen: list[object] = []
+    FakeClient = _fake_writer_client("换厂商重写")
+
+    class _Capturing(FakeClient):
+        def __init__(self, settings: object) -> None:
+            seen.append(settings)
+            super().__init__(settings)
+
+    monkeypatch.setattr(pipeline, "LlmClient", _Capturing)
+    report = run(
+        URL,
+        out_root=tmp_path,
+        progress=lambda _msg: None,
+        llm_model_write="vendor-model",
+        llm_base_url=vendor_base + "/",
+    )
+
+    assert seen, "逐节写作应新建客户端"
+    assert seen[0].llm_base_url == vendor_base
+    assert seen[0].llm_api_key == "sk-vendor"
+    assert (run_dir / "run.model_write").read_text(encoding="utf-8").strip() == (
+        vendor_base + "::vendor-model"
+    )
+    assert "换厂商重写" in report.read_text(encoding="utf-8")
+
+
+def test_writing_model_vendor_without_saved_key_fails_early(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """选了未保存 Key 的厂商要在下载前报错，别白烧转写费用。"""
+    monkeypatch.setattr(pipeline.usersettings, "key_for_base_url", lambda _base, **_kwargs: "")
+    with pytest.raises(UsageError, match="还没有保存 API Key"):
+        run(
+            URL,
+            out_root=tmp_path,
+            progress=lambda _msg: None,
+            llm_model_write="vendor-model",
+            llm_base_url="https://vendor.example/v1",
+        )
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_asr_cached_respects_partial_marker(tmp_path: Path):
     """部分失败的 raw 不能当完整缓存；force_asr 同样绕过缓存。"""
     run_dir = _seed_run(tmp_path)
@@ -823,6 +927,7 @@ def test_overwrite_drops_stale_asr_cache_before_rerun(
         force_asr=False,
         force_report=False,
         settings=get_settings(),
+        write_settings=get_settings(),
         progress=lambda _msg: None,
     )
     state.run_dir = run_dir

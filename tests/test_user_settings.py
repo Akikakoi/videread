@@ -121,6 +121,17 @@ def test_blank_key_on_new_endpoint_keeps_others(settings_file: Path, monkeypatch
     assert usersettings.load_api_keys() == {base_a: "sk-aaa-11112222"}
 
 
+def test_env_key_available_for_matching_endpoint(settings_file: Path, monkeypatch: pytest.MonkeyPatch):
+    """只写在 .env 的 Key 也能按端点被找到，供按次选厂商使用。"""
+    base = "https://api.xiaomimimo.com/v1"
+    monkeypatch.setenv("LLM_BASE_URL", base)
+    monkeypatch.setenv("LLM_API_KEY", "sk-mimo-env-0000")
+
+    assert usersettings.key_for_base_url(base) == ""
+    assert usersettings.key_for_base_url(base, include_env=True) == "sk-mimo-env-0000"
+    assert usersettings.key_for_base_url("https://other.example/v1", include_env=True) == ""
+
+
 def test_base_url_trailing_slash_shares_key(settings_file: Path):
     usersettings.save_user_llm_settings(
         llm_api_key="sk-slash-12345678", llm_base_url="https://api.example.com/v1"

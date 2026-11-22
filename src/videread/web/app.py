@@ -30,7 +30,7 @@ from .. import markdown
 from .. import pdf as pdf_mod
 from .. import png as png_mod
 from .. import frames as frames_mod
-from ..config import get_settings
+from ..config import DEFAULT_LLM_BASE_URL, get_settings
 from ..errors import UsageError, VidereadError
 from ..report import qa
 from .. import usersettings
@@ -64,6 +64,9 @@ class JobRequest(BaseModel):
     frames: bool | None = None
     retry: bool = False
     lang: str | None = None
+    # 本次投印的写作模型 / 端点；留空 = 跟随设置页 / .env
+    model_write: str | None = None
+    llm_base_url: str | None = None
 
 
 class ProbeRequest(BaseModel):
@@ -590,6 +593,14 @@ def create_app(
             base: usersettings.mask_key(key)
             for base, key in usersettings.load_api_keys().items()
         }
+        # 前端「写作模型」二级菜单按此过滤厂商：设置页保存过的端点 + 当前生效
+        # 端点 + .env 配好的端点都算已有 Key（只给端点，不给 Key 本身）
+        keyed_bases = {usersettings.normalize_base_url(base) for base in usersettings.load_api_keys()}
+        if s.llm_api_key:
+            keyed_bases.add(usersettings.normalize_base_url(s.llm_base_url))
+        env_base = os.environ.get("LLM_BASE_URL", "").strip() or DEFAULT_LLM_BASE_URL
+        if os.environ.get("LLM_API_KEY", "").strip():
+            keyed_bases.add(usersettings.normalize_base_url(env_base))
         return {
             "base_url": s.llm_base_url,
             "model_plan": s.llm_model_plan,
@@ -598,6 +609,7 @@ def create_app(
             "has_key": bool(s.llm_api_key),
             "source": "custom" if user.get("llm_api_key") else "env",
             "saved_keys": saved_keys,
+            "available_endpoints": sorted(keyed_bases),
             # 转写引擎：asr_backend 是当前生效值（含用户覆盖），
             # asr_backend_custom 是用户落盘的覆盖值（空 = 跟随 .env）
             "asr_backend": s.asr_backend,
@@ -695,7 +707,9 @@ def create_app(
         key = (form_key or "").strip()
         if key:
             return key
-        saved = usersettings.key_for_base_url(base_url)
+        # include_env=True：只写在 .env 的厂商 Key（如小米 MiMo）也能用于拉列表，
+        # 不会因为设置页当前生效的是另一家而误用占位串。
+        saved = usersettings.key_for_base_url(base_url, include_env=True)
         if saved:
             return saved
         s = get_settings()
@@ -752,6 +766,8 @@ def create_app(
                 frames=payload.frames,
                 retry=payload.retry,
                 lang=(payload.lang or "").strip() or None,
+                model_write=(payload.model_write or "").strip() or None,
+                llm_base_url=(payload.llm_base_url or "").strip() or None,
             )
         except JobBusy as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc

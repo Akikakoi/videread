@@ -14,12 +14,13 @@ import re
 import shutil
 import uuid
 import webbrowser
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
 from . import audio as audio_mod
 from . import download, frames as frames_mod, markdown as markdown_mod, pdf as pdf_mod
+from . import usersettings
 from . import png as png_mod
 from . import render
 from .asr import get_backend, load_raw_jsonl, write_raw_jsonl
@@ -143,6 +144,7 @@ def _clear_overwritten_artifacts(run_dir: Path) -> None:
 
 
 _MODE_MARKER = "run.mode"
+_WRITING_MODEL_MARKER = "run.model_write"
 
 # 报告来源区块记录了渲染时使用的阅读模式（模式名固定英文）。旧 run 没有
 # `run.mode` 标记，切换模式时无法判断正文属于哪种模式；从报告反推一次，
@@ -189,6 +191,41 @@ def _sync_mode(run_dir: Path, mode: str) -> bool:
         shutil.rmtree(run_dir / "sections", ignore_errors=True)
     try:
         marker.write_text(mode + "\n", encoding="utf-8", newline="\n")
+    except OSError:
+        # 标记写失败不该阻断报告；下次按首次运行处理
+        pass
+    return changed
+
+
+def _sync_writing_model(
+    run_dir: Path, model: str, *, base_url: str = "", explicit: bool = False
+) -> bool:
+    """记录本次写作模型（含厂商端点），返回是否需要重写正文片段。
+
+    正文片段缓存此前只按语言 / 模式区分；换写作模型后若直接复用旧片段，
+    报告看起来照旧却并非新模型所写。这里用 `run.model_write` 标记实际生效
+    的「端点::模型」，变化时清空 `sections/` 并置 `force_report`。带上端点
+    是为了区分不同厂商的同名模型（如两家网关都提供 gpt-4o）。
+
+    历史 run 没有标记时：跟随设置（未显式选择）只补标记，不白白重写一次；
+    显式选了模型则当作变化处理，保证用户这次选择真正生效。
+    """
+    model = (model or "").strip()
+    if not model:
+        return False
+    ident = (usersettings.normalize_base_url(base_url) + "::" + model) if base_url else model
+    marker = run_dir / _WRITING_MODEL_MARKER
+    try:
+        previous = marker.read_text(encoding="utf-8").strip()
+    except OSError:
+        previous = ""
+    if previous == ident:
+        return False
+    changed = bool(previous) or explicit
+    if changed:
+        shutil.rmtree(run_dir / "sections", ignore_errors=True)
+    try:
+        marker.write_text(ident + "\n", encoding="utf-8", newline="\n")
     except OSError:
         # 标记写失败不该阻断报告；下次按首次运行处理
         pass
@@ -261,6 +298,7 @@ class _RunState:
     force_asr: bool
     force_report: bool
     settings: Settings
+    write_settings: Settings
     progress: Callable[[str], None]
     cancel_check: Callable[[], None] | None = None
 
@@ -271,6 +309,8 @@ class _RunState:
     force_render: bool = False
     fresh_dir: bool = False
     lang: str = "zh"
+    # 写作模型是否由本次任务显式指定（前端下拉选了具体模型）
+    writing_model_explicit: bool = False
     run_dir: Path | None = None
     trace: TraceWriter | None = None
     meta: VideoMeta | None = None
@@ -309,6 +349,8 @@ def run(
     export_md: bool = False,
     fresh_dir: bool = False,
     report_lang: str | None = None,
+    llm_model_write: str | None = None,
+    llm_base_url: str | None = None,
     cancel_check: Callable[[], None] | None = None,
     progress: Callable[[str], None] = print,
 ) -> Path:
@@ -320,6 +362,10 @@ def run(
     （PDF 与长图由本机 Edge / Chrome 无头打印 / 截图，已存在且较新则复用）。
     `fresh_dir=True`（重新解析）落 `-rN` 新目录，不覆盖已有报告；
     调用方应同时给 `use_cache=False`，否则等于照抄旧产物没有意义。
+    `llm_model_write` / `llm_base_url` 供 Web 投印页按次选「厂商 → 写作模型」：
+    覆盖设置页 / .env 的写作端点与模型，Key 在服务端按端点取已保存的值；
+    端点或模型变化时正文片段缓存自动失效。结构规划仍用原设置，只有逐节
+    写作切到所选厂商，避免把别家的模型名发给当前网关。
     `use_cache=False` 且未另起新目录时视为覆盖：先清掉旧 `qa.jsonl` 与截图，
     避免新报告继续挂载上一版的问答历史与旧大纲截图。
 
@@ -332,7 +378,28 @@ def run(
         raise UsageError(f"未知模式：{mode!r}（可选 standard / deep / brief / outline）")
     url = download.normalize_source(url)
     out_root = Path(out_root)
-    settings = get_settings(asr_backend=asr_backend, frames_enabled=frames)
+    settings = get_settings(
+        asr_backend=asr_backend,
+        frames_enabled=frames,
+        llm_model_write=llm_model_write,
+    )
+    # 按次选的写作模型可以来自另一家厂商：只给逐节写作换端点 / Key，
+    # 结构规划仍用原设置，避免把别家的写作模型名发给当前网关。
+    write_settings = settings
+    base_override = usersettings.normalize_base_url(llm_base_url or "")
+    if base_override:
+        if not base_override.startswith(("http://", "https://")):
+            raise UsageError("写作模型所属服务的 Base URL 必须以 http(s):// 开头")
+        if base_override != usersettings.normalize_base_url(settings.llm_base_url):
+            saved_key = usersettings.key_for_base_url(base_override, include_env=True)
+            if not saved_key:
+                raise UsageError(
+                    f"写作模型服务商（{base_override}）还没有保存 API Key，"
+                    "请先在「设置 → 写作模型」里填一次"
+                )
+            write_settings = replace(
+                settings, llm_base_url=base_override, llm_api_key=saved_key
+            )
     # 报告语言：CLI --lang > .env 的 REPORT_LANG > zh。转写稿保持源语言不动，
     # 语言只作用于结构规划、逐节写作与问答的自然语言产出。
     state_lang = (report_lang or settings.report_lang or "zh").strip().lower()
@@ -340,6 +407,7 @@ def run(
     # 发现缺 key，前面的下载与转写成本就白花了。ASR 密钥不在此列：
     # 字幕优先路径不经过 ASR，其校验留在后端构造时进行。
     settings.require_llm()
+    write_settings.require_llm()
 
     state = _RunState(
         url=url,
@@ -351,7 +419,9 @@ def run(
         force_report=force_report,
         fresh_dir=fresh_dir,
         lang=state_lang,
+        writing_model_explicit=bool((llm_model_write or "").strip() or base_override),
         settings=settings,
+        write_settings=write_settings,
         progress=progress,
         cancel_check=cancel_check,
     )
@@ -478,6 +548,13 @@ def _download_local(state: _RunState, local_path: Path) -> str:
         _clear_overwritten_artifacts(run_dir)
     if _sync_mode(run_dir, state.mode):
         state.force_report = True
+    if _sync_writing_model(
+        run_dir,
+        state.write_settings.llm_model_write,
+        base_url=state.write_settings.llm_base_url,
+        explicit=state.writing_model_explicit,
+    ):
+        state.force_report = True
     trace = TraceWriter(run_dir / "run.trace.jsonl")
     meta_path = run_dir / "meta.json"
     with trace.stage("download") as stage:
@@ -550,6 +627,13 @@ def _download_remote(state: _RunState) -> str:
     if not state.use_cache and not state.fresh_dir:
         _clear_overwritten_artifacts(run_dir)
     if _sync_mode(run_dir, state.mode):
+        state.force_report = True
+    if _sync_writing_model(
+        run_dir,
+        state.write_settings.llm_model_write,
+        base_url=state.write_settings.llm_base_url,
+        explicit=state.writing_model_explicit,
+    ):
         state.force_report = True
     trace = TraceWriter(run_dir / "run.trace.jsonl")
     wav_path = run_dir / "audio.wav"
@@ -939,8 +1023,9 @@ def _stage_sections(state: _RunState) -> None:
             and not state.force_report
             and _sections_complete(state.run_dir, state.outline, state.lang)
         )
-        if not complete and state.client is None:
-            state.client = LlmClient(state.settings)
+        if not complete:
+            # 逐节写作可能走了另一家厂商，不能沿用结构规划阶段的 client
+            state.client = LlmClient(state.write_settings)
         parts = write_sections(
             state.outline,
             state.units,
@@ -948,7 +1033,7 @@ def _stage_sections(state: _RunState) -> None:
             lang=state.lang,
             out_dir=state.run_dir,
             client=state.client,
-            settings=state.settings,
+            settings=state.write_settings,
             progress=state.progress,
             force=state.force_report,
             allowed_classes=render.template_classes(render.template_for(state.mode)),

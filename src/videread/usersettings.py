@@ -90,9 +90,20 @@ def load_api_keys() -> dict[str, str]:
     return _keys_from_raw(_read_raw())
 
 
-def key_for_base_url(base_url: str) -> str:
-    """该端点已保存的 Key；没保存过返回空串。"""
-    return load_api_keys().get(normalize_base_url(base_url), "")
+def key_for_base_url(base_url: str, *, include_env: bool = False) -> str:
+    """该端点已保存的 Key；没保存过返回空串。
+
+    `include_env=True` 时，若端点与 .env 的 LLM_BASE_URL 一致，也承认
+    LLM_API_KEY（用户没在设置页保存、只靠 .env 配好的厂商同样可选）。
+    """
+    target = normalize_base_url(base_url)
+    key = load_api_keys().get(target, "")
+    if key or not include_env:
+        return key
+    env_base = normalize_base_url(os.environ.get("LLM_BASE_URL", "").strip() or _env_base_url())
+    if target == env_base:
+        return os.environ.get("LLM_API_KEY", "").strip()
+    return ""
 
 
 def load_user_llm_settings() -> dict[str, str]:

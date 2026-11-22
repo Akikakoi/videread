@@ -58,6 +58,8 @@ class Job:
         frames: bool | None = None,
         retry: bool = False,
         lang: str | None = None,
+        model_write: str | None = None,
+        llm_base_url: str | None = None,
     ) -> None:
         self.id = uuid.uuid4().hex[:12]
         self.url = url
@@ -69,6 +71,10 @@ class Job:
         self.out_root = Path(out_root)
         self.frames = frames
         self.lang = (lang or "").strip().lower() or None
+        # 本次投印的写作模型；None = 跟随设置页 / .env 的 LLM_MODEL_WRITE
+        self.model_write = (model_write or "").strip() or None
+        # 写作模型所属厂商端点；None = 跟随设置页 / .env 的 LLM_BASE_URL
+        self.llm_base_url = (llm_base_url or "").strip().rstrip("/") or None
         self.state = "queued"
         self.stage_index = 0
         self.logs: list[str] = []
@@ -215,6 +221,8 @@ class Job:
             frames=None if row["frames"] is None else bool(row["frames"]),
             retry=bool(row["retry"]),
             lang=row["lang"],
+            model_write=row["model_write"] if "model_write" in row.keys() else None,
+            llm_base_url=row["llm_base_url"] if "llm_base_url" in row.keys() else None,
         )
         job.id = str(row["id"])
         job.created_at = str(row["created_at"] or job.created_at)
@@ -254,6 +262,8 @@ class JobStore:
         frames INTEGER,
         retry INTEGER,
         lang TEXT,
+        model_write TEXT,
+        llm_base_url TEXT,
         state TEXT,
         stage_index INTEGER,
         run_id TEXT,
@@ -274,6 +284,12 @@ class JobStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute(self._SCHEMA)
+        # 旧库补列：写作模型 / 厂商端点是后加的任务参数，不能让历史队列文件失效
+        columns = {row[1] for row in self._conn.execute("PRAGMA table_info(jobs)")}
+        if "model_write" not in columns:
+            self._conn.execute("ALTER TABLE jobs ADD COLUMN model_write TEXT")
+        if "llm_base_url" not in columns:
+            self._conn.execute("ALTER TABLE jobs ADD COLUMN llm_base_url TEXT")
         self._conn.commit()
 
     def save(self, job: Job) -> None:
@@ -282,7 +298,7 @@ class JobStore:
             with self._lock:
                 self._conn.execute(
                     "INSERT OR REPLACE INTO jobs VALUES "
-                    "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         job.id,
                         job.created_at,
@@ -294,6 +310,8 @@ class JobStore:
                         job.frames,
                         int(job.retry),
                         job.lang,
+                        job.model_write,
+                        job.llm_base_url,
                         job.state,
                         job.stage_index,
                         job.run_id,
@@ -452,6 +470,8 @@ class JobManager:
         frames: bool | None = None,
         retry: bool = False,
         lang: str | None = None,
+        model_write: str | None = None,
+        llm_base_url: str | None = None,
     ) -> Job:
         url = (url or "").strip()
         mode = (mode or "standard").strip().lower()
@@ -459,6 +479,12 @@ class JobManager:
             raise VidereadError("请输入 B 站链接或本地音视频路径")
         if mode not in REPORT_MODES:
             raise VidereadError(f"未知模式：{mode!r}（可选 standard / deep / brief / outline）")
+        model_write = (model_write or "").strip() or None
+        if model_write and len(model_write) > 200:
+            raise VidereadError("写作模型名过长（最多 200 字符）")
+        llm_base_url = (llm_base_url or "").strip().rstrip("/") or None
+        if llm_base_url and not llm_base_url.startswith(("http://", "https://")):
+            raise VidereadError("写作模型所属服务的 Base URL 必须以 http(s):// 开头")
 
         with self._lock:
             busy = self._active is not None and not self._active.terminal
@@ -473,6 +499,8 @@ class JobManager:
                 frames=frames,
                 retry=retry,
                 lang=lang,
+                model_write=model_write,
+                llm_base_url=llm_base_url,
             )
             job.persist_hook = lambda j=job: self._persist(j)
             self._jobs[job.id] = job
@@ -539,6 +567,8 @@ class JobManager:
                 frames=job.frames,
                 fresh_dir=job.retry,
                 report_lang=job.lang,
+                llm_model_write=job.model_write,
+                llm_base_url=job.llm_base_url,
                 cancel_check=job.cancel_check,
                 progress=job.progress,
             )

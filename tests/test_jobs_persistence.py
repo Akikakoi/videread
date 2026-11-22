@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -66,7 +67,7 @@ def test_queued_job_survives_restart(tmp_path: Path, monkeypatch: pytest.MonkeyP
     deadline = time.monotonic() + 5
     while running.state != "running" and time.monotonic() < deadline:
         time.sleep(0.01)
-    queued = first.submit(url=URL, mode="brief")
+    queued = first.submit(url=URL, mode="brief", model_write="model-y")
     assert queued.state == "queued"
 
     # 服务重启：新的 JobManager 打开同一个 SQLite
@@ -76,6 +77,7 @@ def test_queued_job_survives_restart(tmp_path: Path, monkeypatch: pytest.MonkeyP
     restored = second.get(queued.id)
     assert restored is not None, "排队任务应从 SQLite 恢复"
     assert restored.mode == "brief"
+    assert restored.model_write == "model-y"
     wait_terminal(restored)
     assert restored.state == "done"
     assert restored.run_id == RUN_ID
@@ -86,6 +88,54 @@ def test_queued_job_survives_restart(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert interrupted.state == "cancelled"
     assert "续跑" in (interrupted.hint or "")
     gate.set()
+
+
+def test_writing_model_and_vendor_survive_restart_and_reach_pipeline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """按次选择的写作模型 / 厂商端点随任务落盘，重启恢复与执行都不丢失。"""
+    seen: list[tuple[str | None, str | None]] = []
+    inner = fake_pipeline()
+
+    def _pipeline(
+        url: str, *, llm_model_write: str | None = None, llm_base_url: str | None = None, **kwargs
+    ):
+        seen.append((llm_model_write, llm_base_url))
+        return inner(url, **kwargs)
+
+    monkeypatch.setattr(jobs, "pipeline_run", _pipeline)
+    manager = jobs.JobManager(tmp_path)
+    job = manager.submit(
+        url=URL, model_write="model-x", llm_base_url="https://vendor.example/v1/"
+    )
+    wait_terminal(job)
+    assert seen[-1] == ("model-x", "https://vendor.example/v1")
+
+    rows = manager._store.load_all()  # noqa: SLF001 - 用例内窥落盘行
+    assert rows[-1]["model_write"] == "model-x"
+    assert rows[-1]["llm_base_url"] == "https://vendor.example/v1"
+    restored = jobs.Job.from_row(rows[-1], out_root=tmp_path)
+    assert restored.model_write == "model-x"
+    assert restored.llm_base_url == "https://vendor.example/v1"
+
+
+def test_store_adds_new_columns_to_legacy_db(tmp_path: Path):
+    """旧版 .jobs.sqlite3 缺列时自动补列，不丢历史任务。"""
+    db = tmp_path / ".jobs.sqlite3"
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "CREATE TABLE jobs (id TEXT PRIMARY KEY, created_at TEXT, finished_at TEXT, "
+            "url TEXT, mode TEXT, no_cache INTEGER, keep_audio INTEGER, frames INTEGER, "
+            "retry INTEGER, lang TEXT, state TEXT, stage_index INTEGER, run_id TEXT, "
+            "exit_code INTEGER, error TEXT, hint TEXT, cancel_requested INTEGER, logs TEXT)"
+        )
+        conn.execute("INSERT INTO jobs (id, url, mode) VALUES (?, ?, ?)", ("old1", URL, "brief"))
+
+    store = jobs.JobStore(db)
+    rows = store.load_all()
+    assert len(rows) == 1
+    assert rows[0]["model_write"] is None
+    assert rows[0]["llm_base_url"] is None
 
 
 def test_running_job_marked_cancelled_without_zombie(

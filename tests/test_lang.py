@@ -186,7 +186,7 @@ def _prepare_run(tmp_path: Path, outline: Outline) -> object:
     state = pipeline_mod._RunState(
         url=meta.url, mode="standard", out_root=tmp_path, use_cache=True,
         keep_audio=False, force_asr=False, force_report=False, fresh_dir=False,
-        lang="en", settings=_settings(), progress=lambda _msg: None,
+        lang="en", settings=_settings(), write_settings=_settings(), progress=lambda _msg: None,
     )
     state.run_dir = run_dir
     state.trace = trace
