@@ -123,6 +123,7 @@
         <select id="st-preset">
           <option value="">— 选择服务商 —</option>
           <option value="deepseek">DeepSeek</option>
+          <option value="xiaomi">小米 MiMo</option>
           <option value="dashscope">通义千问（DashScope）</option>
           <option value="moonshot">Moonshot Kimi</option>
           <option value="openai">OpenAI</option>
@@ -207,16 +208,28 @@
           <button id="btn-submit">投印 →</button>
         </div>
         <div class="modes" id="modes">
-          <button class="mode on" data-mode="standard">详细讲解</button>
-          <button class="mode" data-mode="deep">深度精读</button>
-          <button class="mode" data-mode="brief">快速概览</button>
-          <button class="mode" data-mode="outline">极简大纲</button>
+          <span class="lang-wrap mode-wrap">
+            <button type="button" id="read-mode-btn" class="mode" aria-haspopup="listbox" aria-expanded="false" data-mode="standard" data-label="详细讲解">阅读模式 · 详细讲解</button>
+            <span class="lang-pick read-mode-pick" id="read-mode-pick" role="listbox">
+              <button type="button" class="lang-item read-mode-item on" data-mode="standard" data-label="详细讲解">详细讲解</button>
+              <button type="button" class="lang-item read-mode-item" data-mode="deep" data-label="深度精读">深度精读</button>
+              <button type="button" class="lang-item read-mode-item" data-mode="brief" data-label="快速概览">快速概览</button>
+              <button type="button" class="lang-item read-mode-item" data-mode="outline" data-label="极简大纲">极简大纲</button>
+            </span>
+          </span>
           <span class="lang-wrap">
             <button type="button" id="lang-btn" class="mode" aria-haspopup="listbox" aria-expanded="false" data-lang="zh" data-label="中文">语言 · 中文</button>
             <span class="lang-pick" id="lang-pick" role="listbox">
               <button type="button" class="lang-item on" data-lang="zh" data-label="中文">中文</button>
               <button type="button" class="lang-item" data-lang="en" data-label="English">English</button>
               <button type="button" class="lang-item" data-lang="ja" data-label="日本語">日本語</button>
+            </span>
+          </span>
+          <span class="lang-wrap model-wrap">
+            <button type="button" id="model-btn" class="mode" aria-haspopup="listbox" aria-expanded="false" data-model="" data-label="默认" title="写作模型：跟随设置">写作模型 · 默认</button>
+            <span class="lang-pick model-pick" id="model-pick" role="listbox">
+              <button type="button" class="lang-item model-item on" data-model="" data-base="" data-label="默认">默认（跟随设置）</button>
+              <span id="model-vendors" class="model-vendors"></span>
             </span>
           </span>
           <label class="switch" style="margin-left:auto"><input type="checkbox" id="frames-switch"><span class="knob"></span>带截图</label>

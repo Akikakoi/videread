@@ -430,9 +430,11 @@ html[data-theme="dark"] .toc-preview{box-shadow:0 16px 44px rgba(0,0,0,.55);}
 .mode{font-family:var(--mono);font-size:11.5px;line-height:1.4;letter-spacing:1px;border:1px solid var(--hairline);border-radius:2px;color:var(--muted);background:var(--paper);padding:6px 14px;cursor:pointer;transition:color var(--t),background var(--t),border-color var(--t);}
 .mode:hover{border-color:var(--muted);color:var(--ink);}
 .mode.on{background:var(--ink);border-color:var(--ink);color:var(--paper);}
-/* 语言下拉触发钮的箭头：CSS 三角，避免 ▾ 字符在等宽字体里的基线偏移 */
-#lang-btn::after{content:"";display:inline-block;margin-left:6px;border:4px solid transparent;border-top-color:currentColor;transform:translateY(2px);}
-/* 语言自绘下拉：触发钮复用 .mode 胶囊，浮层与分P 选择器（.ppick）同源 */
+/* 下拉触发钮的箭头：CSS 三角，避免 ▾ 字符在等宽字体里的基线偏移 */
+#lang-btn::after,#model-btn::after,#read-mode-btn::after{content:"";display:inline-block;margin-left:6px;border:4px solid transparent;border-top-color:currentColor;transform:translateY(2px);}
+/* 阅读模式下拉：与语言 / 写作模型同款纸底细线，宽度固定避免切换模式时整行跳动 */
+#read-mode-btn{min-width:166px;text-align:left;}
+/* 自绘下拉：触发钮复用 .mode 胶囊，浮层与分P 选择器（.ppick）同源 */
 .lang-wrap{position:relative;display:inline-block;}
 .lang-pick{
   position:absolute;top:calc(100% + 8px);left:0;z-index:30;min-width:170px;text-align:left;
@@ -448,6 +450,23 @@ html[data-theme="dark"] .toc-preview{box-shadow:0 16px 44px rgba(0,0,0,.55);}
 .lang-item:last-child{border-bottom:0;}
 .lang-item:hover{color:var(--accent);}
 .lang-item.on{color:var(--accent);}
+/* 写作模型下拉：模型 id 可能很长，按钮与浮层都限制宽度并做省略 */
+#model-btn{max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;}
+.model-pick{min-width:280px;max-width:360px;max-height:360px;overflow-y:auto;}
+.model-item{font-family:var(--mono);font-size:12px;letter-spacing:.3px;overflow-wrap:anywhere;}
+.model-note{padding:8px 14px;font-family:var(--mono);font-size:11.5px;color:var(--muted);border-bottom:1px solid var(--hairline);}
+/* 厂商 → 模型：一级厂商行，二级面板内嵌展开，沿用纸面 / hairline 令牌 */
+.model-vendors{display:block;}
+.model-group{border-bottom:1px solid var(--hairline);}
+.model-group:last-child{border-bottom:0;}
+.model-vendor{border-bottom:0;}
+.model-vendor::after{content:"›";float:right;color:var(--muted);font-family:var(--mono);}
+.model-vendor.open{color:var(--accent);}
+.model-vendor.open::after{content:"⌄";}
+.model-models{display:none;background:var(--paper-deep);border-top:1px solid var(--hairline);}
+.model-models.open{display:block;animation:dropIn var(--t-fast) var(--ease) both;}
+.model-models .model-item{padding-left:26px;font-size:11.5px;}
+.model-models .model-note{border-bottom:0;}
 .probeline{font-family:var(--mono);font-size:12px;color:var(--muted);margin-top:14px;min-height:1.6em;letter-spacing:.5px;}
 /* 工单入口独立成行：预检会整行重写 probeline，两者不能共用元素 */
 .jobline{font-family:var(--mono);font-size:12px;color:var(--muted);margin-top:12px;min-height:1.6em;letter-spacing:.5px;}

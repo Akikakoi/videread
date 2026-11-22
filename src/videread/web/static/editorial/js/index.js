@@ -342,12 +342,7 @@ function resumeRun(url, runMode){
   if(!source){ toast("这一期没有可用的来源地址，请重新粘贴视频链接或本地文件路径"); return; }
   $("#url").value = source;
   if(runMode){
-    const btn = document.querySelector('#modes .mode[data-mode="' + runMode + '"]');
-    if(btn){
-      document.querySelectorAll("#modes .mode[data-mode]").forEach(x => x.classList.remove("on"));
-      btn.classList.add("on");
-      mode = runMode;
-    }
+    setReadMode(runMode);
   }
   /* 旧输入对应的分P / 已解析提示可能失效：强制重新预检 */
   lastProbedUrl = null; probeOk = false; probeBlocked = false; probeBlockMsg = "";
@@ -1123,14 +1118,39 @@ function bindToc(){
 /* ================= 投印（提交任务） ================= */
 let mode = "standard";
 
-document.querySelectorAll("#modes .mode[data-mode]").forEach(b => {
-  /* 只绑模式钮：语言下拉钮同为 .mode 但无 data-mode，误绑会覆盖提交模式 */
-  b.addEventListener("click", () => {
-    document.querySelectorAll("#modes .mode").forEach(x => x.classList.remove("on"));
-    b.classList.add("on");
-    mode = b.dataset.mode;
+/* 投印栏的阅读模式下拉：与语言 / 写作模型同款纸底细线触发钮。
+   resumeRun / 默认设置回填也走这里，保证按钮、列表与提交变量一致。 */
+function setReadMode(value){
+  const pick = $("#read-mode-pick"), btn = $("#read-mode-btn");
+  if(!pick || !btn) return false;
+  const item = pick.querySelector('.read-mode-item[data-mode="' + value + '"]');
+  if(!item) return false;
+  pick.querySelectorAll(".read-mode-item").forEach(x => x.classList.toggle("on", x === item));
+  btn.dataset.mode = item.dataset.mode;
+  btn.dataset.label = item.dataset.label;
+  btn.textContent = "阅读模式 · " + item.dataset.label;
+  mode = item.dataset.mode;
+  return true;
+}
+
+(function wireReadModePick(){
+  const btn = document.getElementById("read-mode-btn");
+  const pick = document.getElementById("read-mode-pick");
+  if(!btn || !pick) return;
+  btn.addEventListener("click", e => {
+    e.stopPropagation();
+    const open = pick.classList.toggle("open");
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
   });
-});
+  pick.addEventListener("click", e => {
+    const item = e.target.closest(".read-mode-item");
+    if(!item) return;
+    e.stopPropagation();
+    setReadMode(item.dataset.mode);
+    pick.classList.remove("open");
+    btn.setAttribute("aria-expanded", "false");
+  });
+})();
 
 let probeTimer = null;
 $("#url").addEventListener("blur", e => {
@@ -1204,6 +1224,16 @@ document.addEventListener("click", e => {
     langPick.classList.remove("open");
     document.getElementById("lang-btn").setAttribute("aria-expanded", "false");
   }
+  const modelPick = document.getElementById("model-pick");
+  if(modelPick && modelPick.classList.contains("open") && !e.target.closest(".model-wrap")){
+    modelPick.classList.remove("open");
+    document.getElementById("model-btn").setAttribute("aria-expanded", "false");
+  }
+  const modePick = document.getElementById("read-mode-pick");
+  if(modePick && modePick.classList.contains("open") && !e.target.closest(".mode-wrap")){
+    modePick.classList.remove("open");
+    document.getElementById("read-mode-btn").setAttribute("aria-expanded", "false");
+  }
   const fmtPick = document.getElementById("batch-format");
   if(fmtPick && fmtPick.classList.contains("open") && !e.target.closest(".batch-fmt")) closeFmtPick();
 });
@@ -1226,6 +1256,209 @@ document.addEventListener("click", e => {
     pick.classList.remove("open");
     btn.setAttribute("aria-expanded", "false");
   }));
+})();
+
+/* 写作模型二级下拉：默认 / 厂商 → 该厂商可用模型。
+   选中后只作用于本次投印（随任务提交端点与模型名），不改动设置页保存的模型；
+   Key 留在服务端按端点解析，前端只拿脱敏信息。 */
+let submitDefaultModel = "";
+let submitDefaultBase = "";
+let submitVendorModels = {};
+let submitVendorNotes = {};
+let submitVendorSeq = {};
+let submitVendorLoading = {};
+let submitSettingsLoaded = false;
+let submitKeyedEndpoints = [];
+
+/* /v1/models 会把语音 / 向量 / 已下架文本模型一并返回，写作下拉只留文本生成模型。
+   小米 2026-10-21 下线的是 mimo-v2.5 / v2.5-pro 两个文本 ID；v2.5 的 ASR / TTS
+   仍在售，但它们不是 chat 模型，同样不该出现在写作模型里。 */
+const NON_WRITING_MODEL_RE = /(?:asr|tts|voice|whisper|transcribe|embedding|rerank|image|video|omni)/i;
+const DEPRECATED_WRITING_MODELS = new Set(["mimo-v2.5", "mimo-v2.5-pro"]);
+function isWritingModel(model){
+  const id = String(model || "").trim();
+  return !!id
+    && !NON_WRITING_MODEL_RE.test(id)
+    && !DEPRECATED_WRITING_MODELS.has(id.toLowerCase());
+}
+
+function modelNote(text){
+  const el = document.createElement("div");
+  el.className = "model-note";
+  el.textContent = text;
+  return el;
+}
+function submitVendorLabel(key){
+  const opt = document.querySelector('#st-preset option[value="' + key + '"]');
+  return opt ? opt.textContent.trim() : key;
+}
+function submitEndpointHasKey(base){
+  /* 服务端给出的可用端点含 .env 配好的厂商；旧版后端没有该字段时退回本地判断 */
+  if(submitKeyedEndpoints.includes(baseUrlKey(base))) return true;
+  return !!savedKeyFor(base)
+    || (baseUrlKey(base) === baseUrlKey(stEffectiveBaseUrl) && stHasActiveKey);
+}
+function submitVendorList(){
+  /* 只列已经填过 Key 的厂商：没配 Key 的厂商选了也提交不了 */
+  const list = Object.entries(LLM_PRESETS)
+    .filter(([_key, p]) => submitEndpointHasKey(p.base_url))
+    .map(([key, p]) => ({key, label: submitVendorLabel(key), base: p.base_url}));
+  /* 自定义网关不在预设里：额外给一项「当前网关」，同样要求已保存 Key */
+  if(submitDefaultBase
+     && submitEndpointHasKey(submitDefaultBase)
+     && !list.some(v => baseUrlKey(v.base) === baseUrlKey(submitDefaultBase))){
+    list.unshift({key: "current", label: "当前网关（跟随设置）", base: submitDefaultBase});
+  }
+  return list;
+}
+function renderSubmitVendors(){
+  const box = $("#model-vendors"), btn = $("#model-btn");
+  if(!box) return;
+  const currentBase = btn ? (btn.dataset.base || "") : "";
+  box.textContent = "";
+  const vendors = submitVendorList();
+  if(!vendors.length){
+    box.appendChild(modelNote("还没有已保存 API Key 的厂商，请先在「设置 → 写作模型」里填一次"));
+    return;
+  }
+  vendors.forEach(v => {
+    const group = document.createElement("span");
+    group.className = "model-group";
+    const head = document.createElement("button");
+    head.type = "button";
+    head.className = "lang-item model-vendor";
+    head.dataset.vendor = v.key;
+    head.dataset.base = v.base;
+    head.setAttribute("aria-expanded", "false");
+    head.textContent = v.label;
+    if(currentBase && baseUrlKey(currentBase) === baseUrlKey(v.base)) head.classList.add("on");
+    const panel = document.createElement("span");
+    panel.className = "model-models";
+    panel.dataset.base = v.base;
+    group.appendChild(head);
+    group.appendChild(panel);
+    box.appendChild(group);
+    if(submitVendorModels[baseUrlKey(v.base)]) renderVendorModels(v.base, panel);
+  });
+}
+function renderVendorModels(base, panel){
+  const models = submitVendorModels[baseUrlKey(base)] || [];
+  const btn = $("#model-btn");
+  const currentBase = btn ? (btn.dataset.base || "") : "";
+  const currentModel = btn ? (btn.dataset.model || "") : "";
+  panel.textContent = "";
+  if(!models.length){
+    panel.appendChild(modelNote(submitVendorNotes[baseUrlKey(base)] || "该服务未返回模型"));
+    return;
+  }
+  models.slice(0, 200).forEach(model => {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "lang-item model-item";
+    if(baseUrlKey(currentBase) === baseUrlKey(base) && currentModel === model){
+      item.classList.add("on");
+    }
+    item.dataset.model = model;
+    item.dataset.base = base;
+    item.dataset.label = model;
+    item.textContent = model;
+    panel.appendChild(item);
+  });
+}
+async function loadVendorModels(base, panel){
+  const key = baseUrlKey(base);
+  if(submitVendorModels[key]){ renderVendorModels(base, panel); return; }
+  if(OFFLINE){ panel.textContent = ""; panel.appendChild(modelNote("离线演示模式，启动本地服务后可拉取模型列表")); return; }
+  if(submitVendorLoading[key]) return;
+  submitVendorLoading[key] = true;
+  const seq = submitVendorSeq[key] = (submitVendorSeq[key] || 0) + 1;
+  panel.textContent = "";
+  panel.appendChild(modelNote("正在拉取该服务可用模型…"));
+  try{
+    const r = await post("/api/settings/models", {base_url: base, api_key: ""});
+    if(seq !== submitVendorSeq[key]) return;
+    const models = (r.models || []).map(String).filter(isWritingModel);
+    submitVendorModels[key] = models;
+    submitVendorNotes[key] = models.length
+      ? ""
+      : "该服务没有可用于写作的文本模型（已过滤语音 / 下架模型）";
+    renderVendorModels(base, panel);
+  }catch(e){
+    if(seq !== submitVendorSeq[key]) return;
+    submitVendorNotes[key] = "拉取失败：" + (e.message || "未知错误");
+    panel.textContent = "";
+    panel.appendChild(modelNote(submitVendorNotes[key]));
+  }finally{
+    submitVendorLoading[key] = false;
+  }
+}
+function resetSubmitModels(){
+  /* 设置页换了端点 / Key 后，各厂商模型列表要重新拉 */
+  submitVendorModels = {};
+  submitVendorNotes = {};
+  submitVendorSeq = {};
+  submitVendorLoading = {};
+  renderSubmitVendors();
+}
+function applySubmitSettings(s){
+  /* 与设置弹窗共用同一份脱敏 Key 表；端点归属判断保持一致 */
+  stSavedKeys = s.saved_keys || stSavedKeys;
+  stEffectiveBaseUrl = s.base_url || stEffectiveBaseUrl;
+  stHasActiveKey = !!s.has_key;
+  stActiveMasked = s.api_key_masked || "";
+  stKeySource = s.source || "env";
+  submitDefaultBase = (s.base_url || "").trim();
+  submitKeyedEndpoints = (s.available_endpoints || []).map(baseUrlKey);
+  submitSettingsLoaded = true;
+}
+async function loadSubmitSettings(){
+  if(OFFLINE) return;
+  try{
+    applySubmitSettings(await jfetch("/api/settings"));
+    renderSubmitVendors();
+  }catch(e){
+    /* 拉取失败不影响投印：厂商列表仍按内置预设渲染 */
+  }
+}
+
+(function wireModelPick(){
+  const btn = document.getElementById("model-btn");
+  const pick = document.getElementById("model-pick");
+  if(!btn || !pick) return;
+  btn.addEventListener("click", e => {
+    e.stopPropagation();
+    const open = pick.classList.toggle("open");
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    if(open){
+      if(!submitSettingsLoaded) loadSubmitSettings();
+      renderSubmitVendors();
+    }
+  });
+  pick.addEventListener("click", e => {
+    const vendor = e.target.closest(".model-vendor");
+    if(vendor){
+      e.stopPropagation();
+      const panel = vendor.parentElement.querySelector(".model-models");
+      const open = panel.classList.toggle("open");
+      vendor.classList.toggle("open", open);
+      vendor.setAttribute("aria-expanded", open ? "true" : "false");
+      if(open) loadVendorModels(vendor.dataset.base, panel);
+      return;
+    }
+    const item = e.target.closest(".model-item");
+    if(!item) return;
+    e.stopPropagation();
+    pick.querySelectorAll(".model-item").forEach(x => x.classList.toggle("on", x === item));
+    btn.dataset.model = item.dataset.model || "";
+    btn.dataset.base = item.dataset.base || "";
+    btn.dataset.label = item.dataset.label || "默认";
+    btn.textContent = "写作模型 · " + btn.dataset.label;
+    btn.title = btn.dataset.model
+      ? "写作模型：" + (btn.dataset.base ? btn.dataset.base + " / " : "") + btn.dataset.model
+      : "写作模型：跟随设置" + (submitDefaultModel ? "（" + submitDefaultModel + "）" : "");
+    pick.classList.remove("open");
+    btn.setAttribute("aria-expanded", "false");
+  });
 })();
 
 /* 把所选分P 写进提交链接：P1 保持裸链接（与裸 BV 提交同目录），
@@ -1362,9 +1595,11 @@ async function submitJob(){
     }
     const frames = $("#frames-switch") ? !!$("#frames-switch").checked : false;
     const lang = ($("#lang-btn") || {}).dataset ? ($("#lang-btn").dataset.lang || null) : null;
+    const modelWrite = ($("#model-btn") || {}).dataset ? ($("#model-btn").dataset.model || null) : null;
+    const modelBase = ($("#model-btn") || {}).dataset ? ($("#model-btn").dataset.base || null) : null;
     /* 投印策略：命中历史记录并确认覆盖时忽略缓存全量重跑；否则沿用已有产物，
        让取消后的重投从断点续跑，避免重复付费。转写引擎按 .env 配置。 */
-    const job = await post("/api/jobs", {url: target, mode, frames, lang, no_cache: overwrite, keep_audio: false});
+    const job = await post("/api/jobs", {url: target, mode, frames, lang, model_write: modelWrite, llm_base_url: modelBase, no_cache: overwrite, keep_audio: false});
     localStorage.setItem("videread.activeJob", job.job_id);
     /* 工单页在新标签打开：主页留在原地给出工单入口，并轮询终态刷新目录 */
     const win = window.open("/editorial/job/" + encodeURIComponent(job.job_id), "_blank");
@@ -1653,6 +1888,18 @@ function updateConfFootnote(){
       const models = Array.from(new Set([c.llm_model_plan, c.llm_model_write].filter(Boolean)));
       llm.textContent = models.length ? models.join(" / ") : "—";
     }
+    /* 写作模型「默认」项带出当前生效模型名；已选具体模型时不覆盖按钮 */
+    submitDefaultModel = (c.llm_model_write || "").trim();
+    const defaultItem = $('#model-pick .model-item[data-model=""]');
+    if(defaultItem){
+      defaultItem.textContent = submitDefaultModel
+        ? "默认（跟随设置：" + submitDefaultModel + "）"
+        : "默认（跟随设置）";
+    }
+    const modelBtn = $("#model-btn");
+    if(modelBtn && !modelBtn.dataset.model){
+      modelBtn.title = "写作模型：跟随设置" + (submitDefaultModel ? "（" + submitDefaultModel + "）" : "");
+    }
     /* 本地没保存过「默认带截图」时，投印开关跟随服务端 .env 的 FRAMES；
        用户改过默认值或手动拨过开关后不再覆盖 */
     if(!framesDefaultApplied && typeof c.frames === "boolean"){
@@ -1726,6 +1973,7 @@ async function checkActiveJob(){
 /* ================= 模型设置（自定义 API Key / 模型） ================= */
 const LLM_PRESETS = {
   deepseek:   {base_url: "https://api.deepseek.com/v1", plan: "deepseek-chat", write: "deepseek-chat"},
+  xiaomi:     {base_url: "https://api.xiaomimimo.com/v1", plan: "mimo-v2.6-flash", write: "mimo-v2.6-flash"},
   dashscope:  {base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1", plan: "qwen-plus", write: "qwen-max"},
   moonshot:   {base_url: "https://api.moonshot.cn/v1", plan: "moonshot-v1-8k", write: "moonshot-v1-32k"},
   openai:     {base_url: "https://api.openai.com/v1", plan: "gpt-4o-mini", write: "gpt-4o"},
@@ -1859,7 +2107,7 @@ function fetchModels(){
   setStNote("正在拉取可用模型列表…");
   post("/api/settings/models", {api_key: form.api_key, base_url: form.base_url}).then(r => {
     if(seq !== stModelsSeq) return;
-    stModelCache = r.models || [];
+    stModelCache = (r.models || []).map(String).filter(isWritingModel);
     setStNote("拉到 " + stModelCache.length + " 个可用模型：点模型栏直接选择，也可手动输入", true);
     applySuggest();
   }).catch(e => {
@@ -1986,15 +2234,12 @@ $("#st-save").addEventListener("click", async () => {
   try{
     const saved = await post("/api/settings", form);
     /* 用返回值刷新「端点 → Key」缓存：刚填的 Key 已记在当前端点名下 */
-    stSavedKeys = saved.saved_keys || stSavedKeys;
-    stEffectiveBaseUrl = saved.base_url || stEffectiveBaseUrl;
-    stHasActiveKey = !!saved.has_key;
-    stActiveMasked = saved.api_key_masked || "";
-    stKeySource = saved.source || "env";
+    applySubmitSettings(saved);
     updateKeyPlaceholder();
     setStNote("已保存，之后投印的报告都会用这套模型；Key 已按服务商记住，切换回来留空即可", true);
     toast("模型设置已保存");
     updateConfFootnote();
+    resetSubmitModels();
     setTimeout(closeSettings, 700);
   }catch(e){
     setStNote("保存失败：" + esc(e.message), false);
@@ -2024,6 +2269,8 @@ $("#st-reset").addEventListener("click", async () => {
     await del("/api/settings");
     toast("已恢复默认（.env / 内置配置）");
     updateConfFootnote();
+    resetSubmitModels();
+    loadSubmitSettings();
     openSettings(); /* 重新拉取回填 */
   }catch(e){
     setStNote("恢复失败：" + esc(e.message), false);
@@ -2049,10 +2296,8 @@ let framesDefaultApplied = false;
 
 function applyDefaultsToForm(){
   const d = storedDefaults();
-  if(d.mode && document.querySelector('#modes .mode[data-mode="' + d.mode + '"]')){
-    document.querySelectorAll("#modes .mode").forEach(x => x.classList.remove("on"));
-    document.querySelector('#modes .mode[data-mode="' + d.mode + '"]').classList.add("on");
-    mode = d.mode;
+  if(d.mode){
+    setReadMode(d.mode);
   }
   if(typeof d.lang === "string"){
     const btn = $("#lang-btn"), pick = $("#lang-pick");
@@ -2131,6 +2376,7 @@ $("#st-gen-save").addEventListener("click", () => {
 });
 
 applyDefaultsToForm(); /* 打开页面即套用保存的默认值 */
+loadSubmitSettings();  /* 取脱敏端点 / Key 表，供写作模型二级菜单按厂商拉列表 */
 
 refreshAll();
 checkActiveJob();
