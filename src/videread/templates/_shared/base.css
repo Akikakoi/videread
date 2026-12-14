@@ -79,6 +79,28 @@ html { -webkit-text-size-adjust: 100%; }
   height: auto;
 }
 .ts-jump:hover { background: #ffffff; border-color: var(--accent); }
+/* 证据胶囊：悬停 / 键盘聚焦时浮出对应转写原话；pointer-events:none 不挡点击跳原视频 */
+.ts-jump { position: relative; }
+.ts-evidence {
+  display: none; position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 20;
+  width: min(360px, 72vw); padding: 10px 12px;
+  background: var(--paper); color: var(--ink);
+  border: 1px solid var(--line-strong); border-radius: 6px;
+  font-family: inherit; font-size: 12px; line-height: 1.65;
+  font-variant-numeric: tabular-nums; letter-spacing: normal;
+  text-align: left; white-space: normal; pointer-events: none;
+}
+.ts-jump:hover .ts-evidence,
+.ts-jump:focus-visible .ts-evidence { display: block; }
+.ts-evidence-title {
+  display: block; margin-bottom: 6px; font-size: 11px; font-weight: 600;
+  color: var(--accent); letter-spacing: .5px;
+}
+.ts-evidence-item { display: block; padding: 4px 0; border-top: 1px solid var(--line); }
+.ts-evidence-item:first-of-type { border-top: 0; }
+.ts-evidence-time { color: var(--accent); margin-right: 6px; }
+.ts-evidence-text { color: var(--ink-soft); }
+.ts-evidence-more { display: block; margin-top: 4px; color: var(--ink-mute); font-size: 11px; }
 
 /* ── 动效偏好：减少动态时保留状态切换、去掉位移 ── */
 @media (prefers-reduced-motion: reduce) {

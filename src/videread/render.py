@@ -7,6 +7,7 @@ LLM 正文等 HTML 片段按 §6.10 约定**不做转义**，平台元信息在�
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from datetime import datetime
@@ -25,7 +26,7 @@ from .transcript import TranscriptUnit
 TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
 
 REQUIRED_PLACEHOLDERS = ("TITLE", "LEAD", "ATTRIBUTION", "BODY", "SOURCES")
-OPTIONAL_PLACEHOLDERS = ("SUBTITLE", "VIDEO_DESCRIPTION", "TIMEMAP")
+OPTIONAL_PLACEHOLDERS = ("SUBTITLE", "VIDEO_DESCRIPTION", "TIMEMAP", "SOURCEMAP")
 
 _PLACEHOLDER = re.compile(r"\{\{([A-Z0-9_]+)\}\}")
 
@@ -44,6 +45,7 @@ _OPTIONAL_DEFAULTS = {name: "" for name in OPTIONAL_PLACEHOLDERS}
 
 #: 转写单元 id 形如 `u0001`（`transcript.build_units` 顺序生成，`merge_subtitles` 保持）
 _UNIT_ID = re.compile(r"^u(\d+)$")
+_SOURCE_ATTR = re.compile(r'data-source-units\s*=\s*"([^"]*)"', re.IGNORECASE)
 
 _TEMPLATES = {
     "standard": "report.html",
@@ -337,6 +339,33 @@ def timemap_script(units: list[TranscriptUnit]) -> str:
     return f"<script>window.__VTS=[{','.join(values)}];</script>"
 
 
+def sourcemap_script(parts: list[str], units: list[TranscriptUnit]) -> str:
+    """产出「证据胶囊」所需的转写原话映射，供报告 / 阅读页悬停展示。
+
+    只收录正文里实际引用过的单元，避免把整篇转写重复塞进报告。
+    `window.__VTSRC["u0001"] = {t: 起始秒, s: 原话}`；无效 id 静默忽略，
+    没有引用或本地文件无 units 时返回空串（胶囊退化成纯时间跳转）。
+    """
+    if not units:
+        return ""
+    by_id = {unit.id: unit for unit in units}
+    used: set[str] = set()
+    for part in parts:
+        for attr in _SOURCE_ATTR.findall(part or ""):
+            for token in attr.split(","):
+                uid = token.strip()
+                if _UNIT_ID.match(uid) and uid in by_id:
+                    used.add(uid)
+    if not used:
+        return ""
+    data = {
+        uid: {"t": round(by_id[uid].start, 1), "s": by_id[uid].text}
+        for uid in sorted(used)
+    }
+    payload = json.dumps(data, ensure_ascii=True, separators=(",", ":"))
+    return f"<script>window.__VTSRC={payload};</script>"
+
+
 def context(
     meta: VideoMeta,
     outline: Outline,
@@ -361,6 +390,7 @@ def context(
         "SOURCES_TITLE": chrome["sources_title"],
         "BODY": "\n".join(parts),
         "TIMEMAP": "" if meta.bvid == "local" else timemap_script(units),
+        "SOURCEMAP": "" if meta.bvid == "local" else sourcemap_script(parts, units),
         "SOURCES": sources(
             meta,
             outline,

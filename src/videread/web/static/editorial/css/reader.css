@@ -194,6 +194,24 @@
   transition:color var(--t) var(--ease),border-color var(--t) var(--ease);
 }
 .page .ts-jump:hover{color:var(--accent);border-color:var(--accent);}
+.page .ts-jump{position:relative;}
+.page .ts-evidence{
+  display:none;position:absolute;left:0;bottom:calc(100% + 8px);z-index:12;
+  width:min(360px,72vw);padding:10px 12px;
+  background:var(--paper);color:var(--ink);
+  border:1px solid var(--hairline);border-radius:2px;
+  font-family:var(--sans,var(--serif));font-size:12px;line-height:1.7;
+  letter-spacing:0;text-align:left;white-space:normal;pointer-events:none;
+  font-variant-numeric:tabular-nums;
+}
+.page .ts-jump:hover .ts-evidence,
+.page .ts-jump:focus-visible .ts-evidence{display:block;}
+.page .ts-evidence-title{display:block;margin-bottom:6px;font-family:var(--mono);font-size:10.5px;letter-spacing:1px;color:var(--accent);}
+.page .ts-evidence-item{display:block;padding:4px 0;border-top:1px solid var(--hairline);}
+.page .ts-evidence-item:first-of-type{border-top:0;}
+.page .ts-evidence-time{font-family:var(--mono);color:var(--accent);margin-right:6px;}
+.page .ts-evidence-text{color:var(--muted);}
+.page .ts-evidence-more{display:block;margin-top:4px;font-family:var(--mono);font-size:10.5px;color:var(--faint);}
 /* 卡片/对比容器自身带 data-source-units 时，胶囊独占一行排在卡片之后 */
 .page .cards > .ts-jump,.page .comparison > .ts-jump,.page .stats > .ts-jump{grid-column:1/-1;margin-top:2px;}
 .skeleton{color:var(--faint);font-family:var(--mono);font-size:12px;letter-spacing:2px;padding:48px 0;}

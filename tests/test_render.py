@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 
 import pytest
@@ -10,12 +12,13 @@ from videread.config import get_settings
 from videread.download import VideoMeta
 from videread.errors import RenderError
 from videread.render import (
+    _CHROME_REQUIRED,
     OPTIONAL_PLACEHOLDERS,
     REQUIRED_PLACEHOLDERS,
-    _CHROME_REQUIRED,
     check_self_contained,
     context,
     render_report,
+    sourcemap_script,
     template_classes,
     template_for,
     timemap_script,
@@ -177,14 +180,40 @@ def test_timemap_script_bails_out_on_unexpected_id(bad_id: str):
     assert timemap_script(units) == "", "id 不符预期时宁可不注入，避免时间错位"
 
 
+def test_sourcemap_script_only_includes_referenced_units():
+    """证据胶囊只带正文实际引用的原话，缺号 / 未引用单元不塞进报告。"""
+    script = sourcemap_script(
+        [
+            '<div data-source-units="u0001,u9999">核心判断</div>',
+            '<p data-source-units="u0002">另一句</p>',
+            "<p>无来源属性</p>",
+        ],
+        [_unit(1, 0.0), _unit(2, 12.5)],
+    )
+    match = re.search(r"window\.__VTSRC=(\{.*\});", script)
+    assert match is not None
+    assert json.loads(match.group(1)) == {
+        "u0001": {"t": 0.0, "s": "正文"},
+        "u0002": {"t": 12.5, "s": "正文"},
+    }
+
+
+def test_sourcemap_script_empty_without_references():
+    units = [_unit(1, 0.0)]
+    assert sourcemap_script([], units) == ""
+    assert sourcemap_script(["<p>正文</p>"], units) == ""
+
+
 @pytest.mark.parametrize("mode", ["standard", "deep", "brief", "outline"])
 def test_templates_expose_timemap_hook(mode: str):
     template = template_for(mode)
     text = template.read_text(encoding="utf-8")
 
     assert "{{TIMEMAP}}" in text
+    assert "{{SOURCEMAP}}" in text
     assert "ts-jump" in template_classes(template), "跳转胶囊的 class 必须是模板已定义的"
     assert "TIMEMAP" in OPTIONAL_PLACEHOLDERS
+    assert "SOURCEMAP" in OPTIONAL_PLACEHOLDERS
 
 
 def test_context_escapes_outline_text_fields():

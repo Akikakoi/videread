@@ -1,8 +1,10 @@
 <script>
-/* 段落级时间戳跳转：核心判断段落旁的胶囊 → 新标签打开原视频对应时刻。
-   时间映射由程序注入（window.__VTS）；本地文件或映射缺失时不装饰。 */
+/* 段落级时间戳跳转 + 证据胶囊：核心判断段落旁的胶囊 → 新标签打开原视频对应时刻；
+   悬停 / 键盘聚焦时浮出该段落引用的转写原话（window.__VTSRC，按需注入）。
+   时间映射由程序注入（window.__VTS / __VTSRC）；本地文件或映射缺失时不装饰。 */
 (function () {
   var map = window.__VTS;
+  var srcMap = window.__VTSRC || {};
   if (!map || !map.length) { return; }
   var origin = document.querySelector('.attribution a[href^="http"]');
   if (!origin) { return; }
@@ -27,16 +29,62 @@
     }
     return best;
   }
-  var blocks = document.querySelectorAll('[data-source-units]');
+  function clip(text) {
+    var s = String(text || "");
+    return s.length > 180 ? s.slice(0, 180) + "…" : s;
+  }
+  function evidence(link, seconds, ids) {
+    var items = [];
+    for (var k = 0; k < ids.length; k++) {
+      var src = srcMap[ids[k]];
+      if (src) { items.push(src); }
+    }
+    if (!items.length) { return; }
+    var tip = document.createElement("span");
+    tip.className = "ts-evidence";
+    tip.setAttribute("aria-hidden", "true");
+    var title = document.createElement("span");
+    title.className = "ts-evidence-title";
+    title.textContent = "转写原话";
+    tip.appendChild(title);
+    var lines = [];
+    items.slice(0, 3).forEach(function (item) {
+      var row = document.createElement("span");
+      row.className = "ts-evidence-item";
+      var time = document.createElement("span");
+      time.className = "ts-evidence-time";
+      time.textContent = stamp(item.t);
+      var text = document.createElement("span");
+      text.className = "ts-evidence-text";
+      text.textContent = clip(item.s);
+      row.appendChild(time);
+      row.appendChild(text);
+      tip.appendChild(row);
+      lines.push(stamp(item.t) + " " + clip(item.s));
+    });
+    if (items.length > 3) {
+      var more = document.createElement("span");
+      more.className = "ts-evidence-more";
+      more.textContent = "另有 " + (items.length - 3) + " 段引用";
+      tip.appendChild(more);
+    }
+    link.appendChild(tip);
+    link.title = lines.join("\n"); /* 触屏 / 辅助技术的兜底提示 */
+  }
+  var blocks = document.querySelectorAll("[data-source-units]");
   for (var j = 0; j < blocks.length; j++) {
-    var seconds = resolve((blocks[j].getAttribute('data-source-units') || '').split(','));
+    var ids = (blocks[j].getAttribute("data-source-units") || "").split(",").map(function (x) {
+      return x.trim();
+    });
+    var seconds = resolve(ids);
     if (seconds < 0) { continue; }
-    var link = document.createElement('a');
-    link.className = 'ts-jump';
-    link.href = base + (base.indexOf('?') >= 0 ? '&' : '?') + 't=' + Math.round(seconds);
-    link.target = '_blank';
-    link.rel = 'noopener';
-    link.textContent = '▷ ' + stamp(seconds);
+    var link = document.createElement("a");
+    link.className = "ts-jump";
+    link.href = base + (base.indexOf("?") >= 0 ? "&" : "?") + "t=" + Math.round(seconds);
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = "▷ " + stamp(seconds);
+    evidence(link, seconds, ids);
     blocks[j].appendChild(link);
   }
 })();
