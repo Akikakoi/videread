@@ -22,11 +22,24 @@ from pathlib import Path
 
 import pytest
 
+from videread.asr import base as asr_base
 from videread.asr import realtime as realtime_mod
 from videread.asr.base import AsrSegment
 from videread.asr.realtime import DashScopeRealtimeAsr, _pcm_probe
 from videread.config import get_settings
 from videread.errors import AsrError
+
+
+@pytest.fixture(autouse=True)
+def _no_ffmpeg(monkeypatch: pytest.MonkeyPatch):
+    """长音频切段链路的静音检测与切段都依赖 ffmpeg；离线用例统一用桩替身。"""
+    monkeypatch.setattr(asr_base, "detect_silence", lambda *_a, **_k: [])
+
+    def _fake_cut(_audio: Path, dest: Path, _start: float, _end: float, _settings: object) -> None:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"fake-wav")
+
+    monkeypatch.setattr(asr_base, "cut_segment", _fake_cut)
 
 
 def make_backend(tmp_path: Path) -> DashScopeRealtimeAsr:
