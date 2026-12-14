@@ -187,7 +187,12 @@ def test_terminal_jobs_kept_but_capped(tmp_path: Path, monkeypatch: pytest.Monke
         wait_terminal(job)
 
     with_persist = jobs.JobManager(tmp_path)
+    # 终态事件先于落盘发出（见 _finish 注释），读库前等异步 worker 完成落盘裁剪
+    deadline = time.monotonic() + 5.0
     rows = with_persist._store.load_all()  # noqa: SLF001
+    while len(rows) > jobs.JobStore._KEEP_TERMINAL and time.monotonic() < deadline:  # noqa: SLF001
+        time.sleep(0.01)
+        rows = with_persist._store.load_all()  # noqa: SLF001
     assert len(rows) <= jobs.JobStore._KEEP_TERMINAL  # noqa: SLF001
 
 

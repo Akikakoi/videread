@@ -38,7 +38,8 @@ packages = ["src/videread"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+# "." 让 `pytest` 控制台脚本（不加 cwd 到 sys.path）也能 `from tests.test_web import ...`
+pythonpath = [".", "src"]
 markers = [
     "network: 需要联网的集成测试（默认不跑，用 -m network 显式启用）",
 ]

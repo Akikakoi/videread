@@ -291,8 +291,12 @@ class JobStore:
             self._conn.execute("ALTER TABLE jobs ADD COLUMN llm_base_url TEXT")
         self._conn.commit()
 
-    def save(self, job: Job) -> None:
-        """整行快照覆盖写；任何 SQLite 错误都吞掉（见类注释）。"""
+    def save(self, job: Job, *, prune: bool = False) -> None:
+        """整行快照覆盖写；prune=True 时同一事务内裁掉超限的最旧终态行。
+
+        终态落盘与裁剪必须原子提交：否则另一连接可能读到刚写入终态、尚未
+        裁剪的 101 行瞬时状态（WAL 下可观测）。
+        """
         try:
             with self._lock:
                 self._conn.execute(
@@ -321,6 +325,16 @@ class JobStore:
                         json.dumps(job.logs[-400:], ensure_ascii=False),
                     ),
                 )
+                if prune:
+                    stale = [
+                        row["id"]
+                        for row in self._conn.execute(
+                            "SELECT id FROM jobs WHERE state IN ('done','error','cancelled') "
+                            "ORDER BY rowid DESC"
+                        ).fetchall()[self._KEEP_TERMINAL:]
+                    ]
+                    for job_id in stale:
+                        self._conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
                 self._conn.commit()
         except sqlite3.Error:
             pass
@@ -335,22 +349,6 @@ class JobStore:
             return [dict(row) for row in rows]
         except sqlite3.Error:
             return []
-
-    def prune_terminal(self) -> None:
-        try:
-            with self._lock:
-                stale = [
-                    row["id"]
-                    for row in self._conn.execute(
-                        "SELECT id FROM jobs WHERE state IN ('done','error','cancelled') "
-                        "ORDER BY rowid DESC"
-                    ).fetchall()[self._KEEP_TERMINAL:]
-                ]
-                for job_id in stale:
-                    self._conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
-                self._conn.commit()
-        except sqlite3.Error:
-            pass
 
     def close(self) -> None:
         try:
@@ -622,6 +620,5 @@ class JobManager:
 
     def _persist_terminal(self, job: Job) -> None:
         """终态落盘 + 终态历史裁剪（在终态事件 emit 之后调用）。"""
-        self._persist(job)
         if self._store is not None:
-            self._store.prune_terminal()
+            self._store.save(job, prune=True)
