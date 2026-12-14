@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "ruff>=0.6", "mypy>=1.10"]
 local = ["faster-whisper>=1.0"]  # 本地转写后端（ASR_BACKEND=local），可选
 # 本地转写后端（ASR_BACKEND=funasr，paraformer-zh 中文专用），可选；
 # 模型经 ModelScope 国内源下载，比 faster-whisper 的 HuggingFace 通道省心
@@ -43,3 +43,36 @@ markers = [
     "network: 需要联网的集成测试（默认不跑，用 -m network 显式启用）",
 ]
 addopts = "-m 'not network'"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+ignore = [
+    "E501",  # 中文长文案与注释不强制折行
+    "RUF001", "RUF002", "RUF003",  # 中文全角标点会被判为 ambiguous unicode
+    "RUF100",  # 允许保留针对未启用规则（如 SLF001 / ANN）的显式 noqa
+]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src"]
+check_untyped_defs = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = [
+    "faster_whisper",
+    "faster_whisper.*",
+    "funasr",
+    "funasr.*",
+    "modelscope",
+    "modelscope.*",
+    "torch",
+    "torch.*",
+    "torchaudio",
+    "torchaudio.*",
+]
+ignore_missing_imports = true

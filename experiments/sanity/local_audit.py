@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import sys
@@ -215,10 +216,9 @@ def audit_run(run_dir: Path, allowed_classes: set[str]) -> list[str]:
     section_ids = []
     outline_path = run_dir / "outline.json"
     if outline_path.is_file():
-        try:
-            section_ids = [s.get("id", "") for s in json.loads(outline_path.read_text(encoding="utf-8")).get("sections", [])]
-        except json.JSONDecodeError:
-            pass
+        with contextlib.suppress(json.JSONDecodeError):
+            outline_data = json.loads(outline_path.read_text(encoding="utf-8"))
+            section_ids = [s.get("id", "") for s in outline_data.get("sections", [])]
     issues += check_outline(run_dir, unit_ids)
     issues += check_sections(run_dir, section_ids)
     issues += check_report(run_dir, unit_ids, section_ids, allowed_classes)

@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from ..config import Settings
 from ..errors import UsageError
-from .base import AsrBackend, AsrSegment, load_raw_jsonl, offset_segments, sort_segments
-from .base import write_raw_jsonl
+from .base import AsrBackend, AsrSegment, load_raw_jsonl, offset_segments, sort_segments, write_raw_jsonl
 
 __all__ = [
     "AsrBackend",

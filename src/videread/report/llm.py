@@ -8,10 +8,14 @@ from __future__ import annotations
 import json
 import threading
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from ..config import Settings
 from ..errors import LlmError
 from ..retry import retry_call
+
+if TYPE_CHECKING:
+    from openai import OpenAI
 
 _JSON_FENCE = "```"
 
@@ -27,7 +31,7 @@ class Usage:
     def total(self) -> int:
         return self.prompt_tokens + self.completion_tokens
 
-    def add(self, other: "Usage") -> None:
+    def add(self, other: Usage) -> None:
         self.prompt_tokens += other.prompt_tokens
         self.completion_tokens += other.completion_tokens
 
@@ -59,7 +63,7 @@ class LlmClient:
         self.settings = settings
         self.api_key = settings.require_llm()
         self.usage = Usage()
-        self._client = None
+        self._client: OpenAI | None = None
         self._lock = threading.Lock()
 
     def _sdk(self):

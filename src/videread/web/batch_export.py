@@ -82,11 +82,10 @@ def build_archive(
 
     used: set[str] = set()
     exported: list[str] = []
-    tmp = tempfile.NamedTemporaryFile(
+    with tempfile.NamedTemporaryFile(
         prefix="videread-export-", suffix=".zip", delete=False
-    )
-    tmp.close()
-    archive = Path(tmp.name)
+    ) as tmp:
+        archive = Path(tmp.name)
     try:
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
             for run_id in run_ids:

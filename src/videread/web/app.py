@@ -26,14 +26,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
-from .. import markdown
+from .. import frames as frames_mod
+from .. import markdown, usersettings
 from .. import pdf as pdf_mod
 from .. import png as png_mod
-from .. import frames as frames_mod
 from ..config import DEFAULT_LLM_BASE_URL, get_settings
 from ..errors import UsageError, VidereadError
 from ..report import qa
-from .. import usersettings
 from . import batch_export, covers, library, probe
 from .jobs import Job, JobBusy, JobManager
 
@@ -333,7 +332,7 @@ def create_app(
         视频截图的一律整批拒绝并列出标题，避免交出一个缺文件的压缩包；
         PDF / PNG 命中 run 目录里的缓存时不再调用浏览器。
         """
-        run_ids = list(dict.fromkeys((payload.run_ids or [])))
+        run_ids = list(dict.fromkeys(payload.run_ids or []))
         if not run_ids:
             raise HTTPException(status_code=400, detail="还没有勾选任何报告")
         if len(run_ids) > batch_export.MAX_BATCH:

@@ -153,9 +153,9 @@ def _citations(
     by_id = {unit.id: unit for unit in units}
     section_of: dict[str, tuple[str, int]] = {}
     if outline is not None:
-        for index, section in enumerate(outline.sections, start=1):
-            for unit_id in section.source_ids:
-                section_of.setdefault(unit_id, (section.id, index))
+        for index, outline_section in enumerate(outline.sections, start=1):
+            for unit_id in outline_section.source_ids:
+                section_of.setdefault(unit_id, (outline_section.id, index))
 
     ordered: list[str] = []
     for attr in SOURCE_UNITS.findall(html):
@@ -168,15 +168,15 @@ def _citations(
     for unit_id in ordered:
         unit = by_id[unit_id]
         text = unit.text.strip()
-        section = section_of.get(unit_id)
+        section_info = section_of.get(unit_id)
         citations.append(
             Citation(
                 unit_id=unit_id,
                 seconds=round(unit.start, 1),
                 time_text=format_time(unit.start),
                 snippet=text[:_SNIPPET_CHARS] + ("…" if len(text) > _SNIPPET_CHARS else ""),
-                section_id=section[0] if section else None,
-                section_index=section[1] if section else None,
+                section_id=section_info[0] if section_info else None,
+                section_index=section_info[1] if section_info else None,
             )
         )
     return citations

@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from test_pipeline import _seed_run  # 复用铺满缓存的夹具构造
 
 from videread import pipeline
 from videread.config import get_settings
@@ -14,8 +15,6 @@ from videread.pipeline import run
 from videread.report.outline import Outline, OutlineSection
 from videread.report.writer import write_sections
 from videread.transcript import TranscriptUnit
-
-from test_pipeline import _seed_run  # 复用铺满缓存的夹具构造
 
 URL = "https://www.bilibili.com/video/BV1xx411c7mD"
 

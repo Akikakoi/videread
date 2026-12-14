@@ -106,10 +106,11 @@ def probe_source(
                 "message": download.paywall_reject_text(snapshot["kind"], title),
                 "source_kind": "remote",
             }
-        meta = _cached_meta(url, Path(out_root))
-        if meta is None:
+        cached = _cached_meta(url, Path(out_root))
+        if cached is None:
             # enforce_limit=False：拿到真实时长后由这里判定，才能区分超长与抓取失败
-            meta = download.fetch_meta(url, settings, enforce_limit=False)
+            cached = download.fetch_meta(url, settings, enforce_limit=False)
+        meta = cached
         duration = meta.duration
         title = meta.title
         uploader = meta.uploader

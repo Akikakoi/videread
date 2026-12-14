@@ -38,7 +38,7 @@ class TranscriptUnit:
 
 def format_time(seconds: float) -> str:
     """秒 → `mm:ss`（超过 1 小时为 `h:mm:ss`）。"""
-    total = max(0, int(round(seconds)))
+    total = max(0, round(seconds))
     hours, rem = divmod(total, 3600)
     minutes, secs = divmod(rem, 60)
     if hours:

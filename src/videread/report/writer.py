@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import re
 import threading
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from html import escape
 from pathlib import Path
-from typing import Callable
 
 from ..config import Settings, get_settings
 from ..errors import CancelledError, LlmError

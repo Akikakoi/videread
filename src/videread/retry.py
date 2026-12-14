@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import random
 import time
-from typing import Callable, TypeVar
+from collections.abc import Callable
+from typing import TypeVar
 
 T = TypeVar("T")
 
@@ -38,9 +39,7 @@ def is_retryable(exc: BaseException) -> bool:
         return False
 
     message = f"{type(exc).__name__}: {exc}".lower()
-    if any(marker in message for marker in _NON_RETRYABLE_MARKERS):
-        return False
-    return True
+    return not any(marker in message for marker in _NON_RETRYABLE_MARKERS)
 
 
 def retry_call(
@@ -55,7 +54,8 @@ def retry_call(
     if attempts < 1:
         raise ValueError("attempts 必须 >= 1")
 
-    for attempt in range(1, attempts + 1):
+    attempt = 1
+    while True:
         try:
             return fn()
         except Exception as exc:  # noqa: BLE001 - 由 is_retryable 决定是否继续
@@ -68,3 +68,4 @@ def retry_call(
             if on_retry is not None:
                 on_retry(attempt, delay, exc)
             time.sleep(max(0.0, delay))
+            attempt += 1

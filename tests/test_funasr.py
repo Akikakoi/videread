@@ -7,11 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from videread.config import get_settings
-from videread.errors import AsrError, UsageError
-
 from videread.asr import get_backend
 from videread.asr.funasr_backend import FunAsrAsr
+from videread.config import get_settings
+from videread.errors import AsrError, UsageError
 
 
 def _backend() -> FunAsrAsr:

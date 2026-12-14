@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 from ..audio import cut_segment, detect_silence, plan_chunks, probe_duration
 from ..config import ASR_SEGMENT_SECONDS, Settings
@@ -178,6 +179,11 @@ class ChunkedAsr(PartCacheMixin):
         return self._merge_results(chunks, results)
 
     # ------------------------------------------------------------------ 钩子
+
+    def _transcribe_chunk(
+        self, audio: Path, index: int, start: float, end: float
+    ) -> list[AsrSegment]:
+        raise NotImplementedError
 
     def _segment_limit(self) -> float:
         """单段时长上限（秒）；实时通道会覆盖成更短的值。"""

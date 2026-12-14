@@ -5,11 +5,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 from dotenv import load_dotenv
 
@@ -281,10 +283,12 @@ def get_settings(**overrides: object) -> Settings:
     from .usersettings import load_user_llm_settings
 
     user = load_user_llm_settings()
-    user_fields = {k: user[k] for k in user if hasattr(settings, k)}
+    user_fields: dict[str, Any] = {
+        k: user[k] for k in user if hasattr(settings, k)
+    }
     if user_fields:
         settings = replace(settings, **user_fields)
-    applied = {k: v for k, v in overrides.items() if v is not None}
+    applied: dict[str, Any] = {k: v for k, v in overrides.items() if v is not None}
     if applied:
         settings = replace(settings, **applied)
     return settings
@@ -295,7 +299,5 @@ def configure_console() -> None:
     for stream in (sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is not None:
-            try:
+            with contextlib.suppress(ValueError, OSError):
                 reconfigure(encoding="utf-8", errors="replace")
-            except (ValueError, OSError):
-                pass

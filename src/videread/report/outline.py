@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Callable
 
 from ..config import Settings, get_settings
 from ..download import VideoMeta
@@ -59,7 +59,7 @@ class Outline:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "Outline":
+    def from_dict(cls, data: dict) -> Outline:
         return cls(
             title=str(data.get("title", "")),
             subtitle=str(data.get("subtitle", "") or ""),

@@ -11,13 +11,12 @@ from videread import render
 from videread.config import lang_display_name
 from videread.download import VideoMeta
 from videread.report import load as load_outline
-from videread.report import write as write_outline
 from videread.report import prompts, writer
+from videread.report import write as write_outline
 from videread.report.outline import Outline, plan_outline, validate
 from videread.report.writer import check_brief_length, count_text_words, write_sections
 from videread.trace import TraceWriter
 from videread.transcript import TranscriptUnit
-
 
 # ---------------------------------------------------------------- prompt 层
 

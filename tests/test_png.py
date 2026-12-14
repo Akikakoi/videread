@@ -157,7 +157,7 @@ def test_export_reader_png_cache_uses_report_html(tmp_path: Path, monkeypatch: p
 
 def test_web_png_endpoint_prefers_reader_url(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """配置 self_base 后，导出 PNG 走阅读页 URL 而不是原始 report.html。"""
-    from tests.test_web import make_run, RUN_ID
+    from tests.test_web import RUN_ID, make_run
 
     make_run(tmp_path, RUN_ID)
     seen: dict = {}
@@ -179,7 +179,7 @@ def test_web_png_endpoint_prefers_reader_url(tmp_path: Path, monkeypatch: pytest
 
 def test_web_png_endpoint_falls_back_without_self_base(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """未配置 self_base（离线测试场景）时仍走原始 export_png。"""
-    from tests.test_web import make_run, RUN_ID
+    from tests.test_web import RUN_ID, make_run
 
     make_run(tmp_path, RUN_ID)
 
@@ -198,7 +198,7 @@ def test_web_png_endpoint_falls_back_without_self_base(tmp_path: Path, monkeypat
 
 
 def test_web_png_endpoint_uses_cached_export(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    from tests.test_web import make_run, RUN_ID
+    from tests.test_web import RUN_ID, make_run
 
     make_run(tmp_path, RUN_ID)
 
@@ -218,7 +218,7 @@ def test_web_png_endpoint_uses_cached_export(tmp_path: Path, monkeypatch: pytest
 
 
 def test_web_png_endpoint_maps_failure_to_400(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    from tests.test_web import make_run, RUN_ID
+    from tests.test_web import RUN_ID, make_run
 
     make_run(tmp_path, RUN_ID)
 
@@ -234,7 +234,7 @@ def test_web_png_endpoint_maps_failure_to_400(tmp_path: Path, monkeypatch: pytes
 
 
 def test_web_png_endpoint_404_without_report(tmp_path: Path):
-    from tests.test_web import make_run, RUN_ID
+    from tests.test_web import RUN_ID, make_run
 
     make_run(tmp_path, RUN_ID, report=False)
     client = TestClient(create_app(tmp_path))

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -347,7 +348,7 @@ def test_force_asr_overrides_subtitle_first(tmp_path: Path, monkeypatch: pytest.
     called = {"asr": False}
 
     class _FakeBackend:
-        failures: list = []
+        failures: ClassVar[list] = []
 
         def transcribe(self, audio: Path, *, duration: float | None = None):
             called["asr"] = True

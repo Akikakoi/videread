@@ -18,8 +18,8 @@ from ..errors import VidereadError
 from ..frames import has_frames
 from ..report import Outline
 from ..report import load as load_outline
-from ..transcript import format_time
 from ..trace import TraceWriter
+from ..transcript import format_time
 
 #: run 目录名的合法字符（`download.make_run_id` 产出 `{bvid}-{hash8}`）
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -30,7 +30,7 @@ _ENTRY_CACHE: dict[tuple[str, int, int, int], dict] = {}
 _CACHE_LOCK = threading.Lock()
 _CACHE_MAX_ENTRIES = 512
 
-_STAGE_LABELS = dict(zip(STAGE_KEYS, STAGE_LABELS))
+_STAGE_LABELS = dict(zip(STAGE_KEYS, STAGE_LABELS, strict=True))
 _STAGE_ORDER = STAGE_KEYS
 
 
@@ -101,11 +101,11 @@ def trace_summary(path: Path) -> dict:
     total_ms = 0
     tokens = 0
     for name in _STAGE_ORDER:
-        row = ends.get(name)
-        if row is None:
+        end_row = ends.get(name)
+        if end_row is None:
             continue
-        detail = row.get("detail") or {}
-        dur_ms = row.get("dur_ms")
+        detail = end_row.get("detail") or {}
+        dur_ms = end_row.get("dur_ms")
         stage_tokens = detail.get("tokens")
         stages.append(
             {

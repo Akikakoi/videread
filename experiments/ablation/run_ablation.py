@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
 from videread.config import get_settings  # noqa: E402
+from videread.render import template_classes  # noqa: E402
 from videread.report import prompts  # noqa: E402
 from videread.report.llm import LlmClient  # noqa: E402
 from videread.report.outline import load as load_outline  # noqa: E402
@@ -36,7 +37,6 @@ from videread.report.writer import (  # noqa: E402
     count_text_chars,
     sanitize_section_html,
 )
-from videread.render import template_classes  # noqa: E402
 from videread.transcript import load_units, units_to_markdown  # noqa: E402
 
 RUNS_ROOT = ROOT / "runs"
@@ -272,7 +272,7 @@ def main() -> None:
             try:
                 results.append(future.result())
             except Exception as exc:  # noqa: BLE001
-                failures.append({**dict(zip(("run", "variant", "section"), key)), "error": repr(exc)})
+                failures.append({**dict(zip(("run", "variant", "section"), key, strict=True)), "error": repr(exc)})
                 print(f"FAILED {key}: {exc!r}", flush=True)
             if i % 20 == 0:
                 print(f"进度 {i}/{len(tasks)}  耗时 {time.time()-t0:.0f}s  tokens={client.usage.total}", flush=True)

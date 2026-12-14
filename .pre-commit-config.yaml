@@ -1,0 +1,35 @@
+# 可选本地钩子：pip install pre-commit && pre-commit install
+# 与 CI（.github/workflows/ci.yml）保持同一套检查；pre-push 阶段才跑全量 pytest。
+repos:
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff check
+        entry: ruff check .
+        language: system
+        pass_filenames: false
+        types: [python]
+      - id: mypy
+        name: mypy
+        entry: mypy
+        language: system
+        pass_filenames: false
+        types_or: [python, pyi]
+      - id: js-tests
+        name: node:test frontend
+        entry: >-
+          node --test
+          tests/js/common.test.mjs
+          tests/js/theme.test.mjs
+          tests/js/job.test.mjs
+          tests/js/index.test.mjs
+          tests/js/syntax.test.mjs
+        language: system
+        pass_filenames: false
+        files: ^(src/videread/web/static/editorial/js/|tests/js/)
+      - id: pytest-offline
+        name: pytest offline
+        entry: pytest -q
+        language: system
+        pass_filenames: false
+        stages: [pre-push]

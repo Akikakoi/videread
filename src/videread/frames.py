@@ -133,15 +133,16 @@ def inject_figures(
     from html import escape
 
     injected: list[str] = []
-    for section, part in zip(outline.sections, parts):
+    for section, part in zip(outline.sections, parts, strict=True):
         path = frame_files.get(section.id)
         if path is None:
             injected.append(part)
             continue
-        if moments and section.id in moments:
-            stamp = format_time(moments[section.id])
-        else:
-            stamp = section.time_range
+        stamp = (
+            format_time(moments[section.id])
+            if moments and section.id in moments
+            else section.time_range
+        )
         figure = (
             '<figure class="report-figure">'
             f'<img src="{to_data_uri(path)}" alt="视频截图：{escape(section.heading)}" />'

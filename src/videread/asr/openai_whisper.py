@@ -7,12 +7,16 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING
 
 from ..config import ASR_SEGMENT_TIMEOUT_SEC, Settings
 from ..errors import AsrError, UsageError
 from .base import AsrSegment, ChunkedAsr, offset_segments
+
+if TYPE_CHECKING:
+    from openai import OpenAI
 
 _DEFAULT_BASE_URL = "https://api.openai.com/v1"
 _DEFAULT_MODEL = "whisper-1"
@@ -45,7 +49,7 @@ class OpenAiWhisperAsr(ChunkedAsr):
         if not self.api_key:
             raise UsageError("使用 openai 后端需要配置 OPENAI_API_KEY")
         self.failures: list[dict[str, object]] = []
-        self._client = None
+        self._client: OpenAI | None = None
 
     def _sdk(self):
         if self._client is None:

@@ -14,7 +14,6 @@ from __future__ import annotations
 import json
 import statistics
 import sys
-import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -28,12 +27,13 @@ from run_ablation import (  # noqa: E402
     det_metrics,
     judge_section,
 )
+
 from videread.config import get_settings  # noqa: E402
+from videread.render import template_classes  # noqa: E402
 from videread.report import prompts  # noqa: E402
 from videread.report.llm import LlmClient  # noqa: E402
 from videread.report.outline import load as load_outline  # noqa: E402
 from videread.report.writer import sanitize_section_html  # noqa: E402
-from videread.render import template_classes  # noqa: E402
 from videread.transcript import load_units, units_to_markdown  # noqa: E402
 
 RUNS_ROOT = ROOT / "runs"
@@ -98,7 +98,6 @@ def main() -> None:
 
     print(f"采样方差：{len(RUN_IDS)} run × {REPS} 遍 × 各节 = {len(tasks)} 任务，模型 {model}", flush=True)
     results, failures = [], []
-    t0 = time.time()
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         futures = {
             pool.submit(run_one, client, model, allowed, rid, rep, sec, um, system, comp_list): (rid, rep, sec.id)
@@ -174,7 +173,7 @@ def main() -> None:
         for f in failures:
             lines.append(f"- {f['key']} {f['error']}")
 
-    (HERE := Path(__file__).resolve().parent / "variance_report.md").write_text(
+    (Path(__file__).resolve().parent / "variance_report.md").write_text(
         "\n".join(lines) + "\n", encoding="utf-8"
     )
     (OUT_ROOT / "results.json").write_text(

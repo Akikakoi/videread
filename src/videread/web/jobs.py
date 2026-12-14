@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import queue
 import re
@@ -14,11 +15,12 @@ import sqlite3
 import threading
 import traceback
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
 
 from .. import failures
+from ..config import REPORT_MODES, STAGE_COUNT
 from ..errors import (
     EXIT_CANCELLED,
     EXIT_OK,
@@ -26,7 +28,6 @@ from ..errors import (
     CancelledError,
     VidereadError,
 )
-from ..config import REPORT_MODES, STAGE_COUNT
 from ..pipeline import run as pipeline_run
 
 _STAGE_RE = re.compile(rf"^\[(\d)/{STAGE_COUNT}\]")
@@ -210,7 +211,7 @@ class Job:
             }
 
     @classmethod
-    def from_row(cls, row: dict, *, out_root: Path) -> "Job":
+    def from_row(cls, row: dict, *, out_root: Path) -> Job:
         """从 SQLite 行还原任务句柄（服务重启后的队列恢复用）。"""
         job = cls(
             url=str(row["url"]),
@@ -221,8 +222,8 @@ class Job:
             frames=None if row["frames"] is None else bool(row["frames"]),
             retry=bool(row["retry"]),
             lang=row["lang"],
-            model_write=row["model_write"] if "model_write" in row.keys() else None,
-            llm_base_url=row["llm_base_url"] if "llm_base_url" in row.keys() else None,
+            model_write=row.get("model_write"),
+            llm_base_url=row.get("llm_base_url"),
         )
         job.id = str(row["id"])
         job.created_at = str(row["created_at"] or job.created_at)
@@ -234,10 +235,8 @@ class Job:
         job.hint = row["hint"]
         job.cancel_requested = bool(row["cancel_requested"])
         job.finished_at = row["finished_at"]
-        try:
+        with contextlib.suppress(json.JSONDecodeError):
             job.logs = list(json.loads(row["logs"] or "[]"))
-        except json.JSONDecodeError:
-            pass
         job._last_persist_len = len(job.logs)
         return job
 

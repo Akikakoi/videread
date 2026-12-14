@@ -12,7 +12,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 OUT_ROOT = HERE / "out"
 
-from run_ablation import VARIANT_LABELS, VARIANTS, RUN_IDS  # noqa: E402
+from run_ablation import RUN_IDS, VARIANT_LABELS, VARIANTS  # noqa: E402
 
 JUDGE_KEYS = ("faithfulness", "grounding", "style")
 JUDGE_LABELS = {"faithfulness": "忠实性", "grounding": "口径保留", "style": "表达质量"}

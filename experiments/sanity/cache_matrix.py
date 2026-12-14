@@ -256,7 +256,7 @@ def main() -> int:
             if attempt == 0:
                 time.sleep(20)
         if output is None or "[错误]" in output:
-            tail = [l for l in (output or "").splitlines() if l.strip()][-3:]
+            tail = [line for line in (output or "").splitlines() if line.strip()][-3:]
             lines.append(f"## {name}\n\n- **CLI 失败（含 1 次重试）**：{'；'.join(tail)}\n")
             total_fail += 1
             continue

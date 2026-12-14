@@ -95,7 +95,7 @@ def test_fetch_video_info_degrades_to_none_on_bad_payload(
         def __init__(self, *_args, **_kwargs) -> None:
             pass
 
-        def __enter__(self) -> "_FakeClient":
+        def __enter__(self) -> _FakeClient:
             return self
 
         def __exit__(self, *_args) -> None:
@@ -131,7 +131,7 @@ def test_fetch_video_info_parses_view_api_payload(monkeypatch: pytest.MonkeyPatc
         def __init__(self, *_args, **_kwargs) -> None:
             pass
 
-        def __enter__(self) -> "_FakeClient":
+        def __enter__(self) -> _FakeClient:
             return self
 
         def __exit__(self, *_args) -> None:
@@ -165,7 +165,7 @@ def _view_client(payload: object):
         def __init__(self, *_args, **_kwargs) -> None:
             pass
 
-        def __enter__(self) -> "_FakeClient":
+        def __enter__(self) -> _FakeClient:
             return self
 
         def __exit__(self, *_args) -> None:
@@ -201,7 +201,7 @@ def _view_payload(
 def _fake_yt_dlp(duration: float):
     def _run(
         args: list[str], settings: object, *, timeout: float = 900
-    ) -> "subprocess.CompletedProcess[str]":
+    ) -> subprocess.CompletedProcess[str]:
         info = json.dumps(
             {
                 "id": "BV1xx411c7mD",
@@ -532,7 +532,7 @@ def _nav_client(payload: object) -> type:
         def __init__(self, *_args, **_kwargs) -> None:
             pass
 
-        def __enter__(self) -> "_FakeClient":
+        def __enter__(self) -> _FakeClient:
             return self
 
         def __exit__(self, *_args) -> None:
@@ -568,7 +568,7 @@ def test_login_state_none_on_network_or_payload_failure(monkeypatch: pytest.Monk
         def __init__(self, *_args, **_kwargs) -> None:
             pass
 
-        def __enter__(self) -> "_BrokenClient":
+        def __enter__(self) -> _BrokenClient:
             return self
 
         def __exit__(self, *_args) -> None:
@@ -611,7 +611,7 @@ def test_sessdata_expired_hint_silent_when_query_fails(
         def __init__(self, *_args, **_kwargs) -> None:
             pass
 
-        def __enter__(self) -> "_BrokenClient":
+        def __enter__(self) -> _BrokenClient:
             return self
 
         def __exit__(self, *_args) -> None:

@@ -10,6 +10,11 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def _dummy_api_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+def _dummy_api_keys(
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    if request.node.get_closest_marker("network"):
+        # 联网集成用例要读真实密钥（缺密钥时由用例自行 skip），不注入哑值
+        return
     monkeypatch.setenv("LLM_API_KEY", "test-llm-key")
     monkeypatch.setenv("DASHSCOPE_API_KEY", "test-dashscope-key")

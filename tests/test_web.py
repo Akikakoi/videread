@@ -15,8 +15,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from videread import download, failures
-from videread import transcript
+from videread import download, failures, transcript
 from videread.errors import DownloadError, UsageError
 from videread.report import qa
 from videread.transcript import TranscriptUnit

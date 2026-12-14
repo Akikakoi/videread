@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from pathlib import Path
 
 from videread.asr import load_raw_jsonl
@@ -73,11 +74,11 @@ def test_build_units_timestamps_are_monotonic():
     ]
     units = build_units(segments, max_chars=40)
     assert len(units) > 1
-    for previous, current in zip(units, units[1:]):
+    for previous, current in itertools.pairwise(units):
         assert current.start >= previous.start
         assert current.end >= previous.end
     assert all(unit.end >= unit.start for unit in units)
-    assert 0.0 <= units[0].start and units[-1].end <= 180.0
+    assert units[0].start >= 0.0 and units[-1].end <= 180.0
 
 
 def test_build_units_clamps_overlapping_asr_segments():
@@ -90,7 +91,7 @@ def test_build_units_clamps_overlapping_asr_segments():
 
     units = build_units(segments, max_chars=20)
 
-    for previous, current in zip(units, units[1:]):
+    for previous, current in itertools.pairwise(units):
         assert current.start >= previous.end
     assert all(unit.end >= unit.start for unit in units)
 

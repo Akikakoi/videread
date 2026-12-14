@@ -125,7 +125,7 @@ class VideoMeta:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: dict) -> "VideoMeta":
+    def from_dict(cls, data: dict) -> VideoMeta:
         return cls(
             bvid=str(data.get("bvid", "")),
             title=str(data.get("title", "")),
@@ -278,7 +278,7 @@ def _run_yt_dlp(
         # 新版 Chrome/Edge 的 App-Bound 加密挡住），其次从本机浏览器读
         if settings.cookies_file:
             cmd += ["--cookies", settings.cookies_file]
-        else:
+        elif settings.cookies_from_browser:
             cmd += ["--cookies-from-browser", settings.cookies_from_browser]
     if settings.ffmpeg:
         # yt-dlp 自己只在 PATH 上找 ffmpeg；项目 bin/ 的静态包必须显式指路，
@@ -679,7 +679,7 @@ def _srt_timecode(seconds: float) -> str:
     hours = int(seconds // 3600)
     minutes = int(seconds % 3600 // 60)
     whole = seconds - hours * 3600 - minutes * 60
-    return f"{hours:02d}:{minutes:02d}:{int(whole):02d},{int(round(whole % 1 * 1000)):03d}"
+    return f"{hours:02d}:{minutes:02d}:{int(whole):02d},{round(whole % 1 * 1000):03d}"
 
 
 def _subtitle_json_to_srt(body: list) -> str:
@@ -713,8 +713,9 @@ def _wbi_mixin_key(settings: Settings) -> str:
             proxy=settings.proxy,
             follow_redirects=True,
             headers={"User-Agent": "Mozilla/5.0 (videread)"},
+            cookies=_cookies_dict(settings),
         ) as client:
-            payload = client.get(_NAV_API, cookies=_cookies_dict(settings)).json()
+            payload = client.get(_NAV_API).json()
         wbi_img = (payload.get("data") or {}).get("wbi_img") or {}
         img_url, sub_url = str(wbi_img.get("img_url") or ""), str(wbi_img.get("sub_url") or "")
         img_key = img_url.rsplit("/", 1)[-1].split(".")[0]
@@ -789,11 +790,11 @@ def _api_subtitles(url: str, dest_dir: Path, settings: Settings) -> list[dict]:
                 "User-Agent": "Mozilla/5.0 (videread)",
                 "Referer": "https://www.bilibili.com/",
             },
+            cookies=_cookies_dict(settings),
         ) as client:
             response = client.get(
                 _PLAYER_API,
                 params=_wbi_sign({"bvid": bvid, "cid": cid}, mixin_key),
-                cookies=_cookies_dict(settings),
             )
             payload = response.json()
             if not isinstance(payload, dict) or payload.get("code") != 0:
@@ -989,8 +990,9 @@ def login_state(settings: Settings) -> bool | None:
             proxy=settings.proxy,
             follow_redirects=True,
             headers={"User-Agent": "Mozilla/5.0 (videread)"},
+            cookies=_cookies_dict(settings),
         ) as client:
-            payload = client.get(_NAV_API, cookies=_cookies_dict(settings)).json()
+            payload = client.get(_NAV_API).json()
     except (httpx.HTTPError, ValueError):
         return None
     if not isinstance(payload, dict):

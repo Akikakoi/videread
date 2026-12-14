@@ -9,20 +9,22 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shutil
 import uuid
 import webbrowser
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Callable
 
 from . import audio as audio_mod
-from . import download, frames as frames_mod, markdown as markdown_mod, pdf as pdf_mod
-from . import usersettings
+from . import download, render, usersettings
+from . import frames as frames_mod
+from . import markdown as markdown_mod
+from . import pdf as pdf_mod
 from . import png as png_mod
-from . import render
 from .asr import get_backend, load_raw_jsonl, write_raw_jsonl
 from .asr.base import AsrSegment
 from .config import (
@@ -189,11 +191,9 @@ def _sync_mode(run_dir: Path, mode: str) -> bool:
         changed = True
     if changed:
         shutil.rmtree(run_dir / "sections", ignore_errors=True)
-    try:
-        marker.write_text(mode + "\n", encoding="utf-8", newline="\n")
-    except OSError:
+    with contextlib.suppress(OSError):
         # 标记写失败不该阻断报告；下次按首次运行处理
-        pass
+        marker.write_text(mode + "\n", encoding="utf-8", newline="\n")
     return changed
 
 
@@ -224,11 +224,9 @@ def _sync_writing_model(
     changed = bool(previous) or explicit
     if changed:
         shutil.rmtree(run_dir / "sections", ignore_errors=True)
-    try:
-        marker.write_text(ident + "\n", encoding="utf-8", newline="\n")
-    except OSError:
+    with contextlib.suppress(OSError):
         # 标记写失败不该阻断报告；下次按首次运行处理
-        pass
+        marker.write_text(ident + "\n", encoding="utf-8", newline="\n")
     return changed
 
 
@@ -456,6 +454,8 @@ def run(
         current = _STAGE_LABELS[7]
         _checkpoint()
         report_path = _stage_render(state)
+        run_dir = state.run_dir
+        assert run_dir is not None
 
         # 跑完自动清理中间产物。audio.wav 是这里体积最大的一项（2h 视频约 230MB，
         # 实测占整个 run 目录的 99.9%），而它只是 ASR 的输入——ASR 结果已落盘到
@@ -463,7 +463,7 @@ def run(
         # 代价：将来重跑 ASR（如换用别的转写通道）需要重新下载并转码一次音频。
         # 字幕文件不在此列：体积小，且是「字幕优先」判断覆盖率所必需。
         # ASR 有失败分段时保留 wav：下次只需补失败段，避免重新下载整段音频。
-        partial_asr = (state.run_dir / _ASR_PARTIAL).is_file()
+        partial_asr = (run_dir / _ASR_PARTIAL).is_file()
         if (
             state.wav is not None
             and not keep_audio
@@ -475,22 +475,22 @@ def run(
             progress(f"已清理中间产物 audio.wav，释放 {freed:.1f} MB")
 
         if export_pdf:
-            pdf_path = pdf_mod.export_pdf(report_path, state.run_dir / "report.pdf", settings)
+            pdf_path = pdf_mod.export_pdf(report_path, run_dir / "report.pdf", settings)
             state.produced.append(pdf_path)
             progress(f"已导出 PDF → {pdf_path.name}")
 
         if export_png:
-            png_path = png_mod.export_png(report_path, state.run_dir / "report.png", settings)
+            png_path = png_mod.export_png(report_path, run_dir / "report.png", settings)
             state.produced.append(png_path)
             progress(f"已导出长图 → {png_path.name}")
 
         if export_md:
-            if frames_mod.has_frames(state.run_dir):
+            if frames_mod.has_frames(run_dir):
                 raise UsageError(
                     "带截图的报告无法导出 Markdown：截图以相对路径引用会离开 run 目录"
                     "就失效，请改用 --pdf / --png，或去掉 --frames 重新解析"
                 )
-            md_path = state.run_dir / "report.md"
+            md_path = run_dir / "report.md"
             md_path.write_text(
                 markdown_mod.html_to_markdown(report_path.read_text(encoding="utf-8")),
                 encoding="utf-8",
@@ -521,15 +521,14 @@ def run(
 
 def _stage_download(state: _RunState) -> None:
     local_path = download.local_path(state.url)
-    if local_path is None and not (state.url or "").strip().lower().startswith(
-        ("http://", "https://")
-    ):
-        raise UsageError(f"参数既不是有效链接、也不是存在的本地文件：{state.url}")
     state.is_local = local_path is not None
-
-    if state.is_local:
+    if local_path is not None:
         detail = _download_local(state, local_path)
     else:
+        if not (state.url or "").strip().lower().startswith(("http://", "https://")):
+            raise UsageError(
+                f"参数既不是有效链接、也不是存在的本地文件：{state.url}"
+            )
         detail = _download_remote(state)
 
     state.say(1, detail)

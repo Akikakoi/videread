@@ -23,8 +23,8 @@ import json
 import time
 import uuid
 import wave
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import WebSocketException
@@ -255,7 +255,7 @@ class DashScopeRealtimeAsr(ChunkedAsr):
                 receiver = asyncio.create_task(_receive(ws))
                 try:
                     await asyncio.wait_for(started.wait(), timeout=_START_TIMEOUT_SEC)
-                except asyncio.TimeoutError as exc:
+                except TimeoutError as exc:
                     receiver.cancel()
                     raise AsrError(f"实时 ASR 未收到 task-started：{name}") from exc
 
@@ -307,7 +307,7 @@ class DashScopeRealtimeAsr(ChunkedAsr):
                     await asyncio.wait_for(
                         receiver, timeout=max(1.0, deadline - time.monotonic())
                     )
-                except asyncio.TimeoutError as exc:
+                except TimeoutError as exc:
                     receiver.cancel()
                     raise AsrError(f"实时 ASR 未收到 task-finished：{name}") from exc
         except AsrError:

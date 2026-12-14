@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 from fastapi.testclient import TestClient
@@ -114,8 +115,8 @@ def test_fetch_cover_requests_small_webp_thumbnail(monkeypatch: pytest.MonkeyPat
     webp = b"RIFF" + b"0" * 120
 
     class FakeResponse:
-        headers = {"content-type": "image/webp"}
-        content = webp
+        headers: ClassVar[dict[str, str]] = {"content-type": "image/webp"}
+        content: ClassVar[bytes] = webp
 
         def raise_for_status(self):
             pass

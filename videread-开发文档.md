@@ -33,7 +33,7 @@
 | A1 | `videread <url>` 一条命令跑通，中间无需人工干预           |
 | A2 | 输出单个 `report.html`，无外部依赖（无 CDN、无外链图片、无外链字体） |
 | A3 | 同一视频第二次运行，跳过下载与转写，不产生重复的 ASR 费用             |
-| A4 | 报告中每个核心判断可通过 `data-source-units` 追溯到转写单元    |
+| A4 | 报告中每个核心判断可通过 `data-source-units` 追溯到转写单元；渲染时按需注入 `window.__VTSRC`，`▷ mm:ss` 胶囊悬停 / 聚焦可浮出对应原话 |
 | A5 | 报告中不出现"作者认为""不是……而是……"等转述层与套路句式（规则禁止 + 事后检测报警，不自动改写） |
 | A6 | 1 小时视频端到端耗时不超过 15 分钟                        |
 
@@ -51,7 +51,7 @@
 | HTTP    | `httpx`                                   | 超时与重试控制比 `requests` 更清晰                     |
 | 模板渲染    | Jinja2（`StrictUndefined`，`autoescape=False`） | `{{NAME}}` 占位符与 Jinja2 同形；可选块用 `{% if %}`；LLM 正文不转义、平台元信息上游 `escape` |
 | 配置      | `python-dotenv` + 环境变量                    | 个人工具，够用                                     |
-| 测试      | `pytest`                                  | 标准选择                                        |
+| 测试      | `pytest` + `ruff` + `mypy` + Node `node:test` | Python 离线单测 / lint / 静态类型；前端 classic script 用零依赖 DOM 替身在 `node:vm` 中测试 |
 
 > **为什么不引入 Coding Agent（如 Pi / Claude Code）**：本项目的目标是可复现的确定性管道。引入外部 Agent 会让报告质量被 Agent 自身行为绑定，且无法精确定位失败环节。报告质量通过 prompt 迭代来控制。
 
@@ -948,18 +948,31 @@ def retry(fn, *, attempts=3, base=1.0, jitter=0.2): ...
 | `report.outline` | 非法 `source_ids` 被剔除；JSON 修复分支生效；超长转写按预算抽样 |
 | `pipeline` 缓存 | 产物存在时对应阶段被跳过；分节重写 / 模式迁移 / 转写版本变化会正确失效 |
 
-> 当前离线用例 **404 条**，`pytest -q` 全过；`network` marker 默认排除。
+> 当前离线用例 **427 条**，`pytest -q` 全过；`network` marker 默认排除（联网用例 2 条）。
 
 ### 13.2 集成测试（打网络，标记 `@pytest.mark.network`）
 
-- 下载一个 3 分钟以内的公开 B 站视频 → 断言拿到 `meta.json` 且 `duration > 0`
-- 完整跑通一次 → 断言 `report.html` 存在且自包含检查通过
+`tests/test_integration_network.py`，用 `pytest -m network -v` 显式运行：
+
+- `test_fetch_meta_parses_public_video_metadata`：对 3 分钟内的公开视频 `BV1Q9nk6ZEdN` 跑 `fetch_meta`，断言 `meta.json` 落盘回读一致且 `duration > 0`（不消耗 ASR / LLM 额度）
+- `test_full_pipeline_produces_self_contained_report`：设置 `VIDEREAD_NETWORK_E2E=1` 且提供真实密钥时才执行；brief 模式跑通一次，断言 `report.html` 存在且 `check_self_contained` 通过（会产生真实 ASR / LLM 费用，默认 `skip`）
 
 ### 13.3 黄金样本（离线）
 
 在 `tests/fixtures/` 放 **3 份固定转写稿**，覆盖三种内容类型（技术讲解 / 操作教程 / 事件叙事），每次改 prompt 后跑一遍，人工比对报告质量。
 
 > 注意：自动化检查只能验证"程序没崩"与"结构合规"，**不能证明内容忠实**。忠实性最终依赖人工比对。
+
+### 13.4 工程化门禁（2026-12-14 补齐）
+
+| 层 | 命令 / 位置 | 内容 |
+|---|---|---|
+| Lint | `ruff check .`（`pyproject.toml` `[tool.ruff]`） | `E/F/W/I/UP/B/SIM/RUF`；忽略 E501、中文全角标点（RUF001-003）与未启用规则遗留的 noqa |
+| 类型 | `mypy`（`[tool.mypy]`） | 检查 `src/`，开启 `check_untyped_defs`；可选本地依赖（faster_whisper / funasr / torch 等）走 override |
+| 前端 | `node --test tests/js/*.test.mjs`（`tests/js/`） | 21 条：common 转义与步进器、主题三挡、工单页渲染、目录工具函数、批量导出的 Markdown 带图拦截、全部脚本语法/加载 |
+| CI | `.github/workflows/ci.yml` | push / PR：Python 3.11 / 3.13 / 3.14（Linux）+ 3.13（Windows）跑 ruff + mypy + pytest；Node 22 跑前端用例 |
+| 联网 CI | `.github/workflows/integration.yml` | `workflow_dispatch` 手动触发；可选运行消耗额度的完整链路 |
+| 本地钩子 | `.pre-commit-config.yaml` | 可选：`pip install pre-commit && pre-commit install`；pre-push 跑离线 pytest |
 
 ---
 

@@ -23,8 +23,8 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from ..config import PROJECT_ROOT, Settings
 from ..errors import AsrError, UsageError
@@ -153,7 +153,9 @@ class FunAsrAsr:
     #: 句末 / 句中停顿标点：切分转写段的锚点
     _STRONG_PUNCT = "。！？；!?;…"
     _WEAK_PUNCT = "，、：,:"
-    _PUNCT_ALL = set(_STRONG_PUNCT + _WEAK_PUNCT + "、·—“”\"'（）()《》<>【】[]{} ")
+    _PUNCT_ALL = frozenset(
+        _STRONG_PUNCT + _WEAK_PUNCT + "、·—“”\"'（）()《》<>【】[]{} "
+    )
     #: 英数串算一个对齐单元（BPE 里一个 token 常覆盖整个词，如 "KV" / "16k"）
     _UNIT_RE = re.compile(r"[A-Za-z0-9]+|[^A-Za-z0-9\s]")
 
@@ -167,7 +169,8 @@ class FunAsrAsr:
         轻微漂移也不凭空造时间。
         """
         segments: list[AsrSegment] = []
-        for item in results or []:  # type: ignore[union-attr]
+        items = results if isinstance(results, (list, tuple)) else []
+        for item in items:
             if not isinstance(item, dict):
                 continue
             if item.get("sentence_info"):
@@ -230,7 +233,7 @@ class FunAsrAsr:
         seg_end = 0.0
         parts: list[str] = []
         cursor = 0
-        for index, (unit, start, end) in enumerate(units):
+        for index, (_unit, _start, end) in enumerate(units):
             token = timestamps[min(index, len(timestamps) - 1)]
             token_start, token_end = float(token[0]) / 1000.0, float(token[1]) / 1000.0
             if seg_start is None:

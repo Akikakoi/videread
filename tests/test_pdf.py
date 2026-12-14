@@ -138,7 +138,7 @@ def test_export_pdf_reports_missing_browser(tmp_path: Path, monkeypatch: pytest.
 
 
 def test_web_pdf_endpoint_uses_cached_export(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    from tests.test_web import make_run, RUN_ID
+    from tests.test_web import RUN_ID, make_run
 
     make_run(tmp_path, RUN_ID)
     generated: list = []
@@ -161,7 +161,7 @@ def test_web_pdf_endpoint_uses_cached_export(tmp_path: Path, monkeypatch: pytest
 
 
 def test_web_pdf_endpoint_maps_failure_to_400(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    from tests.test_web import make_run, RUN_ID
+    from tests.test_web import RUN_ID, make_run
 
     make_run(tmp_path, RUN_ID)
 
@@ -180,7 +180,7 @@ def test_web_pdf_endpoint_maps_failure_to_400(tmp_path: Path, monkeypatch: pytes
 
 
 def test_web_pdf_endpoint_404_without_report(tmp_path: Path):
-    from tests.test_web import make_run, RUN_ID
+    from tests.test_web import RUN_ID, make_run
 
     make_run(tmp_path, RUN_ID, report=False)
     client = TestClient(create_app(tmp_path))
