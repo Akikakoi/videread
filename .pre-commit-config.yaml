@@ -27,9 +27,15 @@ repos:
         language: system
         pass_filenames: false
         files: ^(src/videread/web/static/editorial/js/|tests/js/)
+      - id: js-typecheck
+        name: tsc checkJs frontend
+        entry: npx --yes -p typescript@5.9 tsc -p tsconfig.json
+        language: system
+        pass_filenames: false
+        files: ^(src/videread/web/static/editorial/js/|tsconfig\.json)
       - id: pytest-offline
         name: pytest offline
-        entry: pytest -q
+        entry: pytest -q --cov --cov-report=term-missing
         language: system
         pass_filenames: false
         stages: [pre-push]

@@ -39,12 +39,12 @@ jobs:
       - name: Mypy type check
         run: mypy
       - name: Pytest offline suite
-        run: pytest -q
+        run: pytest -q --cov --cov-report=term-missing
         env:
           PYTHONIOENCODING: utf-8
 
   frontend:
-    name: Frontend (node:test)
+    name: Frontend (node:test · tsc)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -53,3 +53,43 @@ jobs:
           node-version: "22"
       - name: Run JS tests
         run: node --test tests/js/*.test.mjs
+      - name: Type-check JS (JSDoc checkJs)
+        run: npx --yes -p typescript@5.9 tsc -p tsconfig.json
+
+  security:
+    name: Security (bandit · pip-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install package and security tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]" bandit pip-audit
+      - name: Bandit medium/high findings
+        run: bandit -q -r src -ll
+      - name: Dependency vulnerability audit
+        run: pip-audit --skip-editable
+
+  e2e:
+    name: E2E (Playwright Chromium)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install package with dev and e2e tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,e2e]"
+      - name: Install Chromium
+        run: python -m playwright install --with-deps chromium
+      - name: Pytest browser E2E
+        run: pytest -m e2e -q
+        env:
+          PYTHONIOENCODING: utf-8

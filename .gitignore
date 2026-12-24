@@ -14,7 +14,15 @@ bin/
 # --- Python ---
 __pycache__/
 *.py[cod]
+.cache/
 .pytest_cache/
+.hypothesis/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+.mutants/
 .venv/
 venv/
 *.egg-info/

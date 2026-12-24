@@ -1,6 +1,9 @@
 name: Network Integration
 
 on:
+  schedule:
+    # 每晚自动跑不消耗额度的联网元信息用例；付费链路仍需手动勾选
+    - cron: "17 3 * * *"
   workflow_dispatch:
     inputs:
       run_paid_e2e:
@@ -25,10 +28,20 @@ jobs:
       - name: Install package with dev tools
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
+          python -m pip install -e ".[dev]" pytest-rerunfailures
       - name: Run network-marked tests
-        run: pytest -m network -v
+        run: >-
+          pytest -m network -v
+          --reruns 1 --reruns-delay 5
+          --junitxml=reports/network.xml
         env:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+      - name: Upload network test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: network-junit
+          path: reports/network.xml
+          if-no-files-found: ignore
