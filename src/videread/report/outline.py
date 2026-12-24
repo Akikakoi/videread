@@ -10,6 +10,7 @@ from pathlib import Path
 from ..config import Settings, get_settings
 from ..download import VideoMeta
 from ..errors import LlmError
+from ..fsutil import atomic_write_text
 from ..transcript import TranscriptUnit, format_time, units_to_markdown
 from . import prompts
 from .llm import LlmClient
@@ -60,28 +61,43 @@ class Outline:
 
     @classmethod
     def from_dict(cls, data: dict) -> Outline:
+        if not isinstance(data, dict):
+            raise ValueError(f"outline.json 顶层必须是对象，实际为 {type(data).__name__}")
+        raw_sections = data.get("sections")
+        if raw_sections is None:
+            section_items: list[dict] = []
+        elif isinstance(raw_sections, list) and all(
+            isinstance(item, dict) for item in raw_sections
+        ):
+            section_items = raw_sections
+        else:
+            raise ValueError("outline.json 的 sections 必须是对象数组")
+        sections: list[OutlineSection] = []
+        for index, raw in enumerate(section_items):
+            raw_ids = raw.get("source_ids")
+            source_ids = [str(x) for x in raw_ids] if isinstance(raw_ids, list) else []
+            sections.append(
+                OutlineSection(
+                    id=str(raw.get("id", f"s{index + 1}")),
+                    heading=str(raw.get("heading", "")),
+                    time_range=str(raw.get("time_range", "")),
+                    intent=str(raw.get("intent", "")),
+                    source_ids=source_ids,
+                )
+            )
         return cls(
             title=str(data.get("title", "")),
             subtitle=str(data.get("subtitle", "") or ""),
             lead=str(data.get("lead", "")),
             profile=str(data.get("profile", _DEFAULT_PROFILE)),
             lang=str(data.get("lang", "") or "zh"),
-            sections=[
-                OutlineSection(
-                    id=str(raw.get("id", f"s{i + 1}")),
-                    heading=str(raw.get("heading", "")),
-                    time_range=str(raw.get("time_range", "")),
-                    intent=str(raw.get("intent", "")),
-                    source_ids=[str(x) for x in (raw.get("source_ids") or [])],
-                )
-                for i, raw in enumerate(data.get("sections") or [])
-            ],
+            sections=sections,
         )
 
 
 def write(outline: Outline, path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
+    atomic_write_text(
+        path,
         json.dumps(outline.to_dict(), ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
         newline="\n",
@@ -102,8 +118,8 @@ def meta_summary(meta: VideoMeta) -> str:
         f"时长：{format_time(meta.duration)}",
         f"原视频：{meta.url}",
     ]
-    if meta.description:
-        description = meta.description.strip()
+    description = (meta.description or "").strip()
+    if description:
         lines.append(f"简介：{description[:500]}")
     return "\n".join(lines)
 

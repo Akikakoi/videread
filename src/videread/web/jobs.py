@@ -32,6 +32,10 @@ from ..pipeline import run as pipeline_run
 
 _STAGE_RE = re.compile(rf"^\[(\d)/{STAGE_COUNT}\]")
 _TERMINAL = ("done", "error", "cancelled")
+#: 内存里保留的最近日志行数 / 事件条数上限：长任务持续写日志不能让进程内存无限涨。
+#: 落盘日志本来就只存最后 400 行，内存与快照保持一致口径。
+_MAX_LOG_LINES = 400
+_MAX_EVENTS = 2000
 
 #: SSE 事件的类型：status / stage / log / done / error
 Event = dict
@@ -99,7 +103,9 @@ class Job:
         # 落盘钩子由 JobManager 注入（Job 自身不知道存储层的存在）：
         # 阶段推进 / 定期 / 终态时把快照写进 SQLite，服务重启后可恢复
         self.persist_hook: Callable[[], None] | None = None
-        self._last_persist_len = 0
+        # 累计收到的日志行数（不随 logs 裁剪减少），用于节流落盘判断
+        self._log_total = 0
+        self._last_persist_total = 0
 
     # ---------------------------------------------------------------- 事件分发
 
@@ -108,6 +114,8 @@ class Job:
             self._seq += 1
             item: Event = {"type": event_type, **payload, "seq": self._seq}
             self._events.append(item)
+            if len(self._events) > _MAX_EVENTS:
+                del self._events[: len(self._events) - _MAX_EVENTS]
             subscribers = list(self._subscribers)
         for channel in subscribers:
             channel.put(item)
@@ -150,12 +158,15 @@ class Job:
             # 日志追加与事件发出在同一临界区：快照的 seq 一定覆盖快照里的
             # 全部日志，SSE 带 after=seq 时不会把旧日志再回放一遍。
             self.logs.append(line)
+            if len(self.logs) > _MAX_LOG_LINES:
+                del self.logs[: len(self.logs) - _MAX_LOG_LINES]
+            self._log_total += 1
             self.emit("log", line=line)
         # 落盘节流：阶段边界必存，日志每 25 行存一次，终态由调用方兜底保存
         if self.persist_hook is not None and (
-            stage_changed or len(self.logs) - self._last_persist_len >= 25
+            stage_changed or self._log_total - self._last_persist_total >= 25
         ):
-            self._last_persist_len = len(self.logs)
+            self._last_persist_total = self._log_total
             self.persist_hook()
 
     # -------------------------------------------------------------------- 取消
@@ -236,8 +247,9 @@ class Job:
         job.cancel_requested = bool(row["cancel_requested"])
         job.finished_at = row["finished_at"]
         with contextlib.suppress(json.JSONDecodeError):
-            job.logs = list(json.loads(row["logs"] or "[]"))
-        job._last_persist_len = len(job.logs)
+            job.logs = list(json.loads(row["logs"] or "[]"))[-_MAX_LOG_LINES:]
+        job._log_total = len(job.logs)
+        job._last_persist_total = len(job.logs)
         return job
 
 
@@ -280,16 +292,20 @@ class JobStore:
     def __init__(self, path: Path) -> None:
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(path, check_same_thread=False)
-        self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.execute(self._SCHEMA)
-        # 旧库补列：写作模型 / 厂商端点是后加的任务参数，不能让历史队列文件失效
-        columns = {row[1] for row in self._conn.execute("PRAGMA table_info(jobs)")}
-        if "model_write" not in columns:
-            self._conn.execute("ALTER TABLE jobs ADD COLUMN model_write TEXT")
-        if "llm_base_url" not in columns:
-            self._conn.execute("ALTER TABLE jobs ADD COLUMN llm_base_url TEXT")
-        self._conn.commit()
+        try:
+            self._conn.row_factory = sqlite3.Row
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute(self._SCHEMA)
+            # 旧库补列：写作模型 / 厂商端点是后加的任务参数，不能让历史队列文件失效
+            columns = {row[1] for row in self._conn.execute("PRAGMA table_info(jobs)")}
+            if "model_write" not in columns:
+                self._conn.execute("ALTER TABLE jobs ADD COLUMN model_write TEXT")
+            if "llm_base_url" not in columns:
+                self._conn.execute("ALTER TABLE jobs ADD COLUMN llm_base_url TEXT")
+            self._conn.commit()
+        except BaseException:
+            self._conn.close()  # 初始化失败也不能留下未关闭的 sqlite3 句柄
+            raise
 
     def save(self, job: Job, *, prune: bool = False) -> None:
         """整行快照覆盖写；prune=True 时同一事务内裁掉超限的最旧终态行。
@@ -322,7 +338,7 @@ class JobStore:
                         job.error,
                         job.hint,
                         int(job.cancel_requested),
-                        json.dumps(job.logs[-400:], ensure_ascii=False),
+                        json.dumps(job.logs[-_MAX_LOG_LINES:], ensure_ascii=False),
                     ),
                 )
                 if prune:
@@ -336,8 +352,11 @@ class JobStore:
                     for job_id in stale:
                         self._conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
                 self._conn.commit()
-        except sqlite3.Error:
-            pass
+        except (sqlite3.Error, OSError):
+            # 事务失败要回滚：否则未提交的 INSERT / DELETE 会挂在连接上，
+            # 阻塞后续落盘甚至被下一次 commit 意外带入
+            with contextlib.suppress(sqlite3.Error):
+                self._conn.rollback()
 
     def load_all(self) -> list[dict]:
         """按提交顺序取全部任务行；损坏的库当作空表处理。"""
@@ -347,14 +366,14 @@ class JobStore:
                     "SELECT * FROM jobs ORDER BY rowid"
                 ).fetchall()
             return [dict(row) for row in rows]
-        except sqlite3.Error:
+        except (sqlite3.Error, OSError):
             return []
 
     def close(self) -> None:
         try:
             with self._lock:
                 self._conn.close()
-        except sqlite3.Error:
+        except (sqlite3.Error, OSError):
             pass
 
 
@@ -379,6 +398,11 @@ class JobManager:
         self._store = self._open_store()
         self._recover()
 
+    def close(self) -> None:
+        """释放持久化连接；应用关闭 / 测试退出时调用，避免未关闭的 sqlite3 句柄。"""
+        if self._store is not None:
+            self._store.close()
+
     def _open_store(self) -> JobStore | None:
         """SQLite 不可用（路径只读 / 文件损坏等）时退化为纯内存队列。"""
         try:
@@ -387,9 +411,12 @@ class JobManager:
         except (sqlite3.Error, OSError):
             return None
 
-    def _persist(self, job: Job) -> None:
-        if self._store is not None:
-            self._store.save(job)
+    def _persist(self, job: Job, *, prune: bool = False) -> None:
+        if self._store is None:
+            return
+        # 落盘失败静默降级：内存态仍是权威，存储层坏了不能拖垮任务执行
+        with contextlib.suppress(Exception):
+            self._store.save(job, prune=prune)
 
     def _recover(self) -> None:
         """服务重启后的队列恢复（对应 README「支持取消」的断点续跑约定）。
@@ -405,6 +432,9 @@ class JobManager:
             if state not in ("queued", "running"):
                 continue  # 终态任务留在库里备查，不占会话内存
             job = Job.from_row(row, out_root=self.out_root)
+            # 恢复的任务同样要挂落盘钩子：否则运行中 progress 不落盘，
+            # 再次重启会丢失阶段推进与日志（与 submit 创建的任务保持一致）
+            job.persist_hook = lambda j=job: self._persist(j)
             with self._lock:
                 self._jobs[job.id] = job
                 if state == "queued":
@@ -620,5 +650,4 @@ class JobManager:
 
     def _persist_terminal(self, job: Job) -> None:
         """终态落盘 + 终态历史裁剪（在终态事件 emit 之后调用）。"""
-        if self._store is not None:
-            self._store.save(job, prune=True)
+        self._persist(job, prune=True)

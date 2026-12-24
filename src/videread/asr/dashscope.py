@@ -84,6 +84,10 @@ class DashScopeAsr(ChunkedAsr):
             headers["X-DashScope-Async"] = "enable"
         return headers
 
+    def close(self) -> None:
+        """释放 httpx 连接；Web 服务里每个任务都会新建一个后端实例。"""
+        self._client.close()
+
     def _check(self, response: httpx.Response, action: str) -> dict:
         if response.status_code >= 400:
             raise AsrError(
@@ -168,6 +172,7 @@ class DashScopeAsr(ChunkedAsr):
         deadline = time.monotonic() + ASR_SEGMENT_TIMEOUT_SEC
         interval = _POLL_INTERVAL
         while True:
+            self._checkpoint()  # 取消在轮询期间也生效，不必等 600s 超时
             response = self._client.get(f"{_TASK_PATH}/{task_id}", headers=self._headers())
             output = self._check(response, "查询转写任务").get("output") or {}
             status = output.get("task_status")

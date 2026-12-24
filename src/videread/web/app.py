@@ -10,10 +10,13 @@ import json
 import os
 import queue
 import threading
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote, urlsplit
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import (
     FileResponse,
@@ -30,7 +33,14 @@ from .. import frames as frames_mod
 from .. import markdown, usersettings
 from .. import pdf as pdf_mod
 from .. import png as png_mod
-from ..config import DEFAULT_LLM_BASE_URL, get_settings
+from ..config import (
+    DEFAULT_LLM_BASE_URL,
+    PLACEHOLDER_LLM_KEY,
+    LlmEndpoint,
+    get_settings,
+    validate_llm_base_url,
+    validate_llm_endpoint,
+)
 from ..errors import UsageError, VidereadError
 from ..report import qa
 from . import batch_export, covers, library, probe
@@ -165,20 +175,57 @@ def create_app(
     明确对外暴露，不启用校验。测试可留 None。
     """
     out_root = Path(out_root)
-    app = FastAPI(title="videread", docs_url=None, redoc_url=None)
+    manager = JobManager(out_root)
+
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI):
+        yield
+        manager.close()
+
+    app = FastAPI(title="videread", docs_url=None, redoc_url=None, lifespan=_lifespan)
     # demo 页面禁缓存：开发迭代时浏览器必须每次拿到最新 HTML
     _NO_CACHE = {"Cache-Control": "no-cache"}
-    manager = JobManager(out_root)
 
     if allowed_hosts is not None:
         allowed = {host.strip().lower() for host in allowed_hosts if host.strip()}
 
         @app.middleware("http")
         async def _host_guard(request: Request, call_next):
-            name = (urlsplit("//" + (request.headers.get("host") or "")).hostname or "")
+            try:
+                name = (urlsplit("//" + (request.headers.get("host") or "")).hostname or "")
+            except ValueError:
+                return Response("Host not allowed", status_code=400, media_type="text/plain")
             if name.lower() not in allowed:
                 return Response("Host not allowed", status_code=400, media_type="text/plain")
             return await call_next(request)
+
+    @app.middleware("http")
+    async def _same_origin_guard(request: Request, call_next):
+        """浏览器跨站发来的简单 POST（无 CORS 预检）不能碰无鉴权接口。
+
+        本地 CLI / 测试没有 Origin 头，照常放行；同源页面带的 Origin 必须与
+        Host 一致。`Origin: null`（file:// 打开的页面、沙箱 iframe 等）同样
+        拒绝——编辑页请通过本机服务地址访问，而非双击本地 HTML 文件。
+        """
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            origin = (request.headers.get("origin") or "").strip()
+            if origin:
+                try:
+                    parsed = urlsplit(origin)
+                except ValueError:
+                    parsed = None
+                host = (request.headers.get("host") or "").lower()
+                expected = f"{request.url.scheme.lower()}://{host}"
+                actual = (
+                    f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+                    if parsed is not None
+                    else ""
+                )
+                if actual != expected:
+                    return Response(
+                        "Origin not allowed", status_code=403, media_type="text/plain"
+                    )
+        return await call_next(request)
 
     # 每个 run 一把问答锁：串行化同一报告的问答，避免历史交叉写入；
     # 锁表本身也用一把 guard 保护 setdefault，否则并发首问会各建一把锁。
@@ -600,13 +647,16 @@ def create_app(
         env_base = os.environ.get("LLM_BASE_URL", "").strip() or DEFAULT_LLM_BASE_URL
         if os.environ.get("LLM_API_KEY", "").strip():
             keyed_bases.add(usersettings.normalize_base_url(env_base))
+        # 占位 Key 只用于无 Key 的回环网关，不是用户保存的真实凭据，
+        # 不能按真实 Key 展示掩码或宣称「已有 Key」。
+        has_real_key = bool(s.llm_api_key) and s.llm_api_key != PLACEHOLDER_LLM_KEY
         return {
             "base_url": s.llm_base_url,
             "model_plan": s.llm_model_plan,
             "model_write": s.llm_model_write,
-            "api_key_masked": usersettings.mask_key(s.llm_api_key),
-            "has_key": bool(s.llm_api_key),
-            "source": "custom" if user.get("llm_api_key") else "env",
+            "api_key_masked": usersettings.mask_key(s.llm_api_key) if has_real_key else "",
+            "has_key": has_real_key,
+            "source": "custom" if (user.get("llm_base_url") or user.get("llm_api_key")) else "env",
             "saved_keys": saved_keys,
             "available_endpoints": sorted(keyed_bases),
             # 转写引擎：asr_backend 是当前生效值（含用户覆盖），
@@ -626,6 +676,9 @@ def create_app(
         只碰 LLM 字段，转写引擎配置不受影响（各页签互不干扰）。
         """
         try:
+            base_url = (payload.base_url or "").strip()
+            if base_url:
+                validate_llm_base_url(base_url)
             usersettings.save_user_llm_settings(
                 llm_api_key=(payload.api_key or "").strip() or "keep",
                 llm_base_url=payload.base_url,
@@ -655,6 +708,52 @@ def create_app(
         usersettings.clear_user_llm_settings(keep_asr=True)
         return _settings_payload()
 
+    class _PinnedHostTransport(httpx.BaseTransport):
+        """TCP 目标固定到已校验 IP，同时保留原 Host 头与 TLS SNI/证书主机名。"""
+
+        def __init__(self, host: str, ip: str) -> None:
+            self._host = host
+            self._ip = ip
+            self._inner = httpx.HTTPTransport()
+
+        def handle_request(self, request: httpx.Request) -> httpx.Response:
+            url = request.url.copy_with(host=self._ip)
+            headers = request.headers.copy()
+            port = request.url.port
+            default_port = (request.url.scheme == "https" and port == 443) or (
+                request.url.scheme == "http" and port == 80
+            )
+            headers["Host"] = (
+                self._host if port is None or default_port else f"{self._host}:{port}"
+            )
+            pinned = httpx.Request(
+                request.method,
+                url,
+                headers=headers,
+                content=request.read(),
+                extensions={**request.extensions, "sni_hostname": self._host},
+            )
+            return self._inner.handle_request(pinned)
+
+        def close(self) -> None:
+            self._inner.close()
+
+    def _openai_probe_client(endpoint: LlmEndpoint, api_key: str, timeout: float) -> Any:
+        """用已校验端点构造 OpenAI 客户端；域名端点固定到校验时的 IP（只解析一次 DNS）。"""
+        from openai import OpenAI
+
+        if endpoint.pinned_ip is None:
+            return OpenAI(api_key=api_key, base_url=endpoint.url, timeout=timeout)
+        transport = _PinnedHostTransport(endpoint.host, endpoint.pinned_ip)
+        http_client = httpx.Client(transport=transport, timeout=timeout)
+        # SDK 运行时通过 is_legacy_httpx_sync_client 接受 httpx.Client，
+        # 仅类型标注指向新版 httpx2.Client；项目直接依赖 httpx 以兼容旧版 openai。
+        return OpenAI(
+            api_key=api_key,
+            base_url=endpoint.url,
+            http_client=http_client,  # type: ignore[arg-type]
+        )
+
     @app.post("/api/settings/test")
     def api_test_settings(payload: LlmSettingsRequest) -> dict:
         """用表单配置（缺省回退生效配置）发一次极小补全，验证连通性。
@@ -663,18 +762,18 @@ def create_app(
         让 Ollama 这类不需要 key 的本地网关也能测。
         """
         s = get_settings()
-        base_url = (payload.base_url or "").strip() or s.llm_base_url
+        try:
+            endpoint = validate_llm_endpoint((payload.base_url or "").strip() or s.llm_base_url)
+        except UsageError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         model = (payload.model_plan or "").strip() or s.llm_model_plan
-        api_key = _resolve_llm_key(payload.api_key, base_url)
-        if not base_url.startswith(("http://", "https://")):
-            raise HTTPException(status_code=400, detail="Base URL 必须以 http(s):// 开头")
+        api_key = _resolve_llm_key(payload.api_key, endpoint.url)
         if not model:
             raise HTTPException(status_code=400, detail="请先填写规划模型名")
 
-        from openai import OpenAI
-
+        client = None
         try:
-            client = OpenAI(api_key=api_key, base_url=base_url, timeout=20.0)
+            client = _openai_probe_client(endpoint, api_key, 20.0)
             response = client.chat.completions.create(
                 model=model,
                 messages=[{"role": "user", "content": "请只回复两个字：连通"}],
@@ -689,6 +788,10 @@ def create_app(
             raise HTTPException(
                 status_code=400, detail=f"连接失败：{detail[:300]}"
             ) from exc
+        finally:
+            close = getattr(client, "close", None)
+            if callable(close):
+                close()
         reply = content or reasoning
         note = ""
         if not content and reasoning:
@@ -715,7 +818,7 @@ def create_app(
         same_endpoint = usersettings.normalize_base_url(
             base_url
         ) == usersettings.normalize_base_url(s.llm_base_url)
-        return (s.llm_api_key if same_endpoint else "") or "sk-placeholder"
+        return (s.llm_api_key if same_endpoint else "") or PLACEHOLDER_LLM_KEY
 
     @app.post("/api/settings/models")
     def api_list_models(payload: ModelListRequest) -> dict:
@@ -725,20 +828,24 @@ def create_app(
         前端降级为手动输入。列表去重排序后截断到 500 条兜底。
         """
         s = get_settings()
-        base_url = (payload.base_url or "").strip() or s.llm_base_url
-        api_key = _resolve_llm_key(payload.api_key, base_url)
-        if not base_url.startswith(("http://", "https://")):
-            raise HTTPException(status_code=400, detail="Base URL 必须以 http(s):// 开头")
-
-        from openai import OpenAI
-
         try:
-            client = OpenAI(api_key=api_key, base_url=base_url, timeout=15.0)
+            endpoint = validate_llm_endpoint((payload.base_url or "").strip() or s.llm_base_url)
+        except UsageError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        api_key = _resolve_llm_key(payload.api_key, endpoint.url)
+
+        client = None
+        try:
+            client = _openai_probe_client(endpoint, api_key, 15.0)
             ids = [str(m.id) for m in client.models.list()]
         except Exception as exc:
             raise HTTPException(
                 status_code=400, detail=f"拉取模型列表失败：{str(exc)[:300]}"
             ) from exc
+        finally:
+            close = getattr(client, "close", None)
+            if callable(close):
+                close()
         models = sorted({i for i in ids if i})[:500]
         return {"models": models, "count": len(models)}
 

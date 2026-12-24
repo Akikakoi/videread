@@ -18,7 +18,7 @@ from pathlib import Path
 from . import execution
 from .config import PDF_TIMEOUT_SEC, Settings
 from .errors import PngError
-from .pdf import browser_command, expand_details, find_browser, valid_artifact
+from .pdf import artifact_lock, browser_command, expand_details, find_browser, valid_artifact
 
 #: 长图宽度：报告正文在这个宽度下是舒适的手机阅读版式
 PNG_WIDTH = 900
@@ -140,28 +140,33 @@ def export_png(html_path: Path, out_png: Path, settings: Settings | None = None,
     html_path = html_path.resolve()
     out_png = out_png.resolve()
     out_png.parent.mkdir(parents=True, exist_ok=True)
-    if out_png.is_file() and out_png.stat().st_mtime >= html_path.stat().st_mtime:
+    with artifact_lock(out_png):
+        if out_png.is_file() and out_png.stat().st_mtime >= html_path.stat().st_mtime:
+            return out_png
+
+        browser = _require_browser(settings)
+        tmp_png = out_png.with_name(out_png.stem + ".tmp.png")
+
+        # 两趟共用一个独立临时用户数据目录，避免与正在运行的浏览器冲突
+        profile = tempfile.mkdtemp(prefix="videread-png-")
+        # 截图同样用展开折叠块后的副本（与测高、PDF 行为一致）
+        temp_dir = Path(tempfile.mkdtemp(prefix="videread-png-shot-"))
+        try:
+            shot_html = temp_dir / html_path.name
+            shot_html.write_text(
+                expand_details(html_path.read_text(encoding="utf-8")), encoding="utf-8"
+            )
+            height = _measure_height(html_path, width, browser, profile)
+            _screenshot(
+                shot_html.resolve().as_uri(), tmp_png, width, height, browser, profile
+            )
+        finally:
+            shutil.rmtree(profile, ignore_errors=True)
+            shutil.rmtree(temp_dir, ignore_errors=True)
+            if not valid_artifact(tmp_png, _PNG_MAGIC):
+                tmp_png.unlink(missing_ok=True)
+        tmp_png.replace(out_png)
         return out_png
-
-    browser = _require_browser(settings)
-
-    # 两趟共用一个独立临时用户数据目录，避免与正在运行的浏览器冲突
-    profile = tempfile.mkdtemp(prefix="videread-png-")
-    # 截图同样用展开折叠块后的副本（与测高、PDF 行为一致）
-    temp_dir = Path(tempfile.mkdtemp(prefix="videread-png-shot-"))
-    shot_html = temp_dir / html_path.name
-    shot_html.write_text(
-        expand_details(html_path.read_text(encoding="utf-8")), encoding="utf-8"
-    )
-    try:
-        height = _measure_height(html_path, width, browser, profile)
-        _screenshot(
-            shot_html.resolve().as_uri(), out_png, width, height, browser, profile
-        )
-    finally:
-        shutil.rmtree(profile, ignore_errors=True)
-        shutil.rmtree(temp_dir, ignore_errors=True)
-    return out_png
 
 
 def export_reader_png(
@@ -180,23 +185,28 @@ def export_reader_png(
     """
     out_png = out_png.resolve()
     out_png.parent.mkdir(parents=True, exist_ok=True)
-    if (
-        cache_key is not None
-        and cache_key.is_file()
-        and out_png.is_file()
-        and out_png.stat().st_mtime >= cache_key.stat().st_mtime
-    ):
+    with artifact_lock(out_png):
+        if (
+            cache_key is not None
+            and cache_key.is_file()
+            and out_png.is_file()
+            and out_png.stat().st_mtime >= cache_key.stat().st_mtime
+        ):
+            return out_png
+
+        browser = _require_browser(settings)
+        tmp_png = out_png.with_name(out_png.stem + ".tmp.png")
+
+        profile = tempfile.mkdtemp(prefix="videread-png-reader-")
+        extra = (f"--virtual-time-budget={_READER_BUDGET_MS}",)
+        try:
+            # 第一趟：同宽视口下等拼版完成，从 dump 出的 <title> 里读测高标记
+            height = _dump_height(page_url, width, browser, profile, extra=extra)
+            # 第二趟：按测得高度开窗整页截图
+            _screenshot(page_url, tmp_png, width, height, browser, profile, extra=extra)
+        finally:
+            shutil.rmtree(profile, ignore_errors=True)
+            if not valid_artifact(tmp_png, _PNG_MAGIC):
+                tmp_png.unlink(missing_ok=True)
+        tmp_png.replace(out_png)
         return out_png
-
-    browser = _require_browser(settings)
-
-    profile = tempfile.mkdtemp(prefix="videread-png-reader-")
-    extra = (f"--virtual-time-budget={_READER_BUDGET_MS}",)
-    try:
-        # 第一趟：同宽视口下等拼版完成，从 dump 出的 <title> 里读测高标记
-        height = _dump_height(page_url, width, browser, profile, extra=extra)
-        # 第二趟：按测得高度开窗整页截图
-        _screenshot(page_url, out_png, width, height, browser, profile, extra=extra)
-    finally:
-        shutil.rmtree(profile, ignore_errors=True)
-    return out_png

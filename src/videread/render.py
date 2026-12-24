@@ -20,6 +20,7 @@ from jinja2.exceptions import UndefinedError
 from .config import Settings
 from .download import VideoMeta
 from .errors import RenderError
+from .fsutil import atomic_write_text
 from .report import Outline
 from .transcript import TranscriptUnit
 
@@ -66,11 +67,11 @@ _CLASS_ATTR_IN_TEMPLATE = re.compile(r"class\s*=\s*\"([^\"]*)\"", re.IGNORECASE)
 _EXTERNAL_CSS = re.compile(r"<\s*link\b[^>]*\brel\s*=\s*[\"']?\s*stylesheet", re.IGNORECASE)
 _SCRIPT_SRC = re.compile(r"<\s*script\b[^>]*\bsrc\s*=", re.IGNORECASE)
 _EXTERNAL_MEDIA = re.compile(
-    r"<\s*(?:img|source|video|audio)\b[^>]*\b(?:src|srcset)\s*=\s*[\"']?\s*https?://",
+    r"<\s*(?:img|source|video|audio)\b[^>]*\b(?:src|srcset)\s*=\s*[\"']?\s*(?:https?:)?//",
     re.IGNORECASE,
 )
-_CSS_IMPORT = re.compile(r"@import\s+(?:url\(\s*)?[\"']?\s*https?://", re.IGNORECASE)
-_CSS_URL = re.compile(r"url\(\s*[\"']?\s*https?://", re.IGNORECASE)
+_CSS_IMPORT = re.compile(r"@import\s+(?:url\(\s*)?[\"']?\s*(?:https?:)?//", re.IGNORECASE)
+_CSS_URL = re.compile(r"url\(\s*[\"']?\s*(?:https?:)?//", re.IGNORECASE)
 _FONT_FACE = re.compile(r"@font-face", re.IGNORECASE)
 
 
@@ -120,7 +121,8 @@ def render_report(*, template: Path, ctx: dict[str, str], out: Path) -> None:
             + "、".join(f"{{{{{name}}}}}" for name in missing)
         )
 
-    environment = Environment(
+    # 模板占位由可信代码填充，元信息上游已 escape，正文经白名单消毒
+    environment = Environment(  # nosec B701
         autoescape=False,  # §6.10：LLM 输出的 HTML 片段不转义；元信息上游已 escape
         keep_trailing_newline=True,
         undefined=StrictUndefined,  # 未知变量直接报错，等价于旧的 leftover 检查
@@ -131,15 +133,19 @@ def render_report(*, template: Path, ctx: dict[str, str], out: Path) -> None:
         name = (exc.message or "").strip("'")
         raise RenderError(f"模板存在未提供值的占位符：{name}") from exc
 
-    leftover = sorted(set(_PLACEHOLDER.findall(text)))
-    if leftover:
-        raise RenderError("模板存在未替换的占位符：" + "、".join(leftover))
-
-    out.parent.mkdir(parents=True, exist_ok=True)
+    # 不再对整篇渲染结果做 leftover 占位符扫描：模板里的未知占位符已由
+    # StrictUndefined 拦下，扫描整篇会把正文里合法出现的 `{{TITLE}}` 等
+    # 文本（教程/代码类视频）误判为模板残留。
     try:
-        out.write_text(text, encoding="utf-8", newline="\n")
+        atomic_write_text(out, text, encoding="utf-8", newline="\n")
     except OSError as exc:
         raise RenderError(f"写入报告失败：{out}（{exc}）") from exc
+
+
+def report_is_complete(html: str) -> bool:
+    """报告是否具备完整文档骨架（防止半截缓存被当成有效报告复用）。"""
+    lowered = html.lower()
+    return "<html" in lowered and "</html>" in lowered
 
 
 def template_classes(template: Path) -> set[str]:
@@ -254,6 +260,14 @@ def _chrome(lang: str) -> dict[str, str]:
     return _CHROME.get(lang) or _CHROME["en"]
 
 
+def _video_link(url: str) -> str:
+    """来源链接只允许 http(s)/file 协议；其它协议（javascript: / data: 等）降级为纯文本。"""
+    url_text = escape(url)
+    if not url.strip().lower().startswith(("http://", "https://", "file://")):
+        return url_text
+    return f'<a href="{url_text}" target="_blank" rel="noopener">{url_text}</a>'
+
+
 def attribution(meta: VideoMeta, lang: str = "zh") -> str:
     chrome = _chrome(lang)
     platform = chrome["local_file"] if meta.bvid == "local" else "Bilibili"
@@ -262,11 +276,7 @@ def attribution(meta: VideoMeta, lang: str = "zh") -> str:
         bits.append(f"{chrome['uploader']}：{escape(meta.uploader)}")
     if meta.title:
         bits.append(f"《{escape(meta.title)}》")
-    url_text = escape(meta.url)
-    return (
-        f"{' · '.join(bits)}<br>"
-        f"<a href=\"{url_text}\" target=\"_blank\" rel=\"noopener\">{url_text}</a>"
-    )
+    return f"{' · '.join(bits)}<br>{_video_link(meta.url)}"
 
 
 def sources(
@@ -293,9 +303,8 @@ def sources(
         # 本次完全由平台字幕建稿 = 没调用 ASR，报告里必须如实说明
         asr_label = chrome["subtitle_first"]
     generated_at = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
-    url_text = escape(meta.url)
     rows = [
-        f"{chrome['source_video']}：<a href=\"{url_text}\" target=\"_blank\" rel=\"noopener\">{url_text}</a>",
+        f"{chrome['source_video']}：{_video_link(meta.url)}",
         f"{chrome['mode']}：{_MODE_LABELS.get(mode, 'Standard')}；"
         f"{chrome['structure']}：{escape(outline.profile)}",
         f"{chrome['transcript']}：{escape(asr_label)}；{chrome['units']} {len(units)}"

@@ -13,6 +13,14 @@ from videread.config import get_settings
 from videread.web.app import create_app
 
 
+@pytest.fixture(autouse=True)
+def _fake_public_dns(monkeypatch: pytest.MonkeyPatch):
+    """离线 CI 里 example.com 等域名不可解析：统一给测试域名返回公网 IP。"""
+    monkeypatch.setattr(
+        "videread.config._resolve_llm_host_ips", lambda _host, _port: ["93.184.216.34"]
+    )
+
+
 @pytest.fixture
 def settings_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """把配置文件指到临时目录，避免碰真实项目根的 .llm-settings.json。"""
@@ -114,11 +122,35 @@ def test_blank_key_on_new_endpoint_keeps_others(settings_file: Path, monkeypatch
     usersettings.save_user_llm_settings(
         llm_api_key="sk-aaa-11112222", llm_base_url=base_a
     )
-    # 新端点留空保存：不把 A 的 Key 当作 B 的 Key
+    # 新端点留空保存：不把 A 的 Key 当作 B 的 Key，也不得回退 .env 的 Key
+    # （否则原厂商凭据会被发给 B 端点）
     usersettings.save_user_llm_settings(llm_base_url=base_b, llm_model_plan="qwen-plus")
     assert usersettings.key_for_base_url(base_b) == ""
-    assert get_settings().llm_api_key == "sk-env-key-0000"
+    assert get_settings().llm_api_key == ""
     assert usersettings.load_api_keys() == {base_a: "sk-aaa-11112222"}
+
+
+def test_same_endpoint_without_saved_key_still_uses_env_key(
+    settings_file: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """用户只是改了模型名、端点仍与 .env 一致：沿用 .env 的 Key 是安全的。"""
+    base = "https://env.example.com/v1"
+    monkeypatch.setenv("LLM_BASE_URL", base)
+    monkeypatch.setenv("LLM_API_KEY", "sk-env-key-0000")
+    usersettings.save_user_llm_settings(llm_base_url=base + "/", llm_model_plan="plan-x")
+    assert get_settings().llm_api_key == "sk-env-key-0000"
+
+
+def test_local_endpoint_without_saved_key_uses_placeholder_not_env_key(
+    settings_file: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """本地 Ollama 等无 Key 回环网关用占位 Key，绝不把 .env 的真 Key 发过去。"""
+    from videread.config import PLACEHOLDER_LLM_KEY
+
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.deepseek.com/v1")
+    monkeypatch.setenv("LLM_API_KEY", "sk-env-key-0000")
+    usersettings.save_user_llm_settings(llm_base_url="http://127.0.0.1:11434/v1")
+    assert get_settings().llm_api_key == PLACEHOLDER_LLM_KEY
 
 
 def test_env_key_available_for_matching_endpoint(settings_file: Path, monkeypatch: pytest.MonkeyPatch):
@@ -245,10 +277,6 @@ def test_mask_key():
 
 # ----------------------------------------------------------------- Web API
 
-def _client():
-    return TestClient(create_app(Path("_out") / "unused"))
-
-
 def test_api_settings_roundtrip(settings_file: Path, tmp_path: Path):
     with TestClient(create_app(tmp_path)) as client:
         r = client.post(
@@ -294,6 +322,26 @@ def test_api_settings_roundtrip(settings_file: Path, tmp_path: Path):
         client.delete("/api/settings")
         assert client.get("/api/settings").json()["asr_backend_custom"] == "funasr"
         assert client.get("/api/settings").json()["source"] == "env"
+
+
+def test_api_settings_new_endpoint_without_key_does_not_expose_env_key(
+    settings_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """新端点留空保存：响应不能把 .env 的 Key 伪装成该端点已有 Key。"""
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.deepseek.com/v1")
+    monkeypatch.setenv("LLM_API_KEY", "sk-env-key-0000")
+    with TestClient(create_app(tmp_path)) as client:
+        r = client.post(
+            "/api/settings",
+            json={"base_url": "https://api.example.com/v1", "model_plan": "plan-x"},
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert body["base_url"] == "https://api.example.com/v1"
+        assert body["has_key"] is False
+        assert body["api_key_masked"] == ""
+        assert "sk-env-key-0000" not in r.text
+        assert get_settings().llm_api_key == ""
 
 
 def test_api_settings_saved_keys_are_masked_per_endpoint(
@@ -494,3 +542,94 @@ def test_api_test_settings_reasoning_fallback(
         assert body["ok"] is True
         assert body["reply"] == "思考链…"
         assert "推理型" in body["note"]
+
+
+# ------------------------------------------------------------- SSRF 防护
+
+@pytest.mark.parametrize(
+    "endpoint,payload",
+    [
+        ("/api/settings", {"base_url": "http://169.254.169.254/latest/meta-data/"}),
+        ("/api/settings/models", {"base_url": "http://10.0.0.5/v1"}),
+        ("/api/settings/test", {"base_url": "http://192.168.1.10/v1", "model_plan": "m"}),
+    ],
+)
+def test_settings_endpoints_reject_ssrf_urls(
+    settings_file: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: str,
+    payload: dict,
+):
+    import openai
+
+    def _should_not_connect(**kwargs):
+        raise AssertionError(f"不应向内网端点发起请求：{kwargs}")
+
+    monkeypatch.setattr(openai, "OpenAI", _should_not_connect)
+    with TestClient(create_app(tmp_path)) as client:
+        r = client.post(endpoint, json=payload)
+        assert r.status_code == 400
+        assert "内网" in r.json()["detail"]
+
+
+def test_settings_endpoints_reject_dns_rebind_to_private_ip(
+    settings_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(
+        "videread.config._resolve_llm_host_ips", lambda _host, _port: ["169.254.169.254"]
+    )
+    with TestClient(create_app(tmp_path)) as client:
+        r = client.post("/api/settings/models", json={"base_url": "https://rebind.example.com/v1"})
+        assert r.status_code == 400
+        assert "内网" in r.json()["detail"]
+
+
+def test_settings_endpoints_allow_loopback_gateway(
+    settings_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import openai
+
+    monkeypatch.setattr(openai, "OpenAI", _FakeOpenAI)
+    with TestClient(create_app(tmp_path)) as client:
+        r = client.post("/api/settings/models", json={"base_url": "http://127.0.0.1:11434/v1"})
+        assert r.status_code == 200
+
+
+def test_probe_pins_validated_ip_against_dns_rebinding(
+    settings_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """校验时是公网 IP、随后 DNS 改指内网时，连接目标仍固定为校验通过的 IP。"""
+    import socket
+
+    import httpx
+
+    monkeypatch.setattr(
+        "videread.config._resolve_llm_host_ips", lambda _host, _port: ["93.184.216.34"]
+    )
+    seen: list[httpx.Request] = []
+    resolved_hosts: list[str] = []
+
+    def fake_handle(self: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200, json={"data": [{"id": "m"}]}, request=request
+        )
+
+    def fake_getaddrinfo(host, port, **kwargs):
+        resolved_hosts.append(host)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port or 443))]
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", fake_handle)
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+
+    with TestClient(create_app(tmp_path)) as client:
+        r = client.post("/api/settings/models", json={"base_url": "https://rebind.example.com/v1"})
+        assert r.status_code == 200
+        assert r.json()["models"] == ["m"]
+
+    assert len(seen) == 1
+    assert seen[0].url.host == "93.184.216.34"
+    assert seen[0].headers["Host"] == "rebind.example.com"
+    assert seen[0].extensions["sni_hostname"] == "rebind.example.com"
+    assert not resolved_hosts  # 传输层已持有固定 IP，未再触发任何 DNS 解析

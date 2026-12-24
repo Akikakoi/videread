@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>视频阅读报告</title>
+<!-- 站点图标：内联 data URI，报告脱离服务端（本地 file:// 打开）也带标签页图标 -->
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByb2xlPSJpbWciIGFyaWEtbGFiZWw9IlZJREVSRUFEIOinhuivuyI+PHRpdGxlPlZJREVSRUFEIOinhuivuzwvdGl0bGU+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iOCIgZmlsbD0iI0E2MzMxRSIvPjxnIGZpbGw9IiNGQUY3RjEiIHN0cm9rZT0iI0ZBRjdGMSIgc3Ryb2tlLXdpZHRoPSIzNy4wMyIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+PHBhdGggZD0iTTE0MiA3NzJRMjE4IDc1NCAyNjIgNzMyUTMwNSA3MDkgMzA1IDY3NlEzMDUgNjQ0IDI4OCA2MThRMjcxIDU5MiAyNTcgNTkyUTI0NyA1OTIgMjQyIDU5OFEyMzcgNjAzIDIyMiA2MzZRMjA4IDY2OSAxOTEgNjkyUTE3NCA3MTYgMTM0IDc1NVpNNTUyIDY4MEg3NzZMODA1IDcyNVE4MTEgNzM1IDgxNiA3MzVRODIyIDczNSA4MzggNzI1UTg1NCA3MTUgODgwIDY5OFE5MDcgNjgwIDkxMSA2NzZROTE1IDY3MyA5MTUgNjY5UTkxNSA2NjEgODc0IDYzN1YyOTZRODc0IDI2MSA4NzUgMjQ3TDg3NiAyMTlRODc2IDIwNSA4NDQgMTkyUTgxMSAxNzkgODAwIDE3OVE3ODkgMTc5IDc4OSAxODdWNjUxSDUzNVYxOTJRNTM1IDE4NSA1MzIgMTgyUTUzMCAxNzggNTE2IDE3MFE1MDIgMTYyIDQ4MyAxNTZRNDY0IDE1MSA0NTcgMTUxUTQ1MCAxNTEgNDUwIDE2MUw0NTIgMjAzUTQ1NCAyNTIgNDU0IDI5NVY2NDNRNDU0IDY4NyA0NTEgNzI5UTUxOCA3MDQgNTUyIDY4MFpNMTgxIDI0OVExMDcgMTc2IDI3IDExNEwxNiAxMjdRMTEwIDIyMiAxODEgMzI2UTE4MSAzNzcgMTc5IDQyMUwyMjkgNDAyUTI2NSA0NjQgMjkxIDUyOEgxMTNRODYgNTI4IDcxIDUyMUw1MyA1NjJRNzQgNTU3IDEwMyA1NTdIMjg3TDMxNSA1ODhRMzIyIDU5NSAzMjggNTk1UTMzMyA1OTUgMzU2IDU4MFEzNzggNTY2IDM5OSA1NTBRNDIwIDUzNCA0MjAgNTI5UTQyMCA1MjEgNDA0IDUxOFEzODkgNTE2IDM4MiA1MDhRMzc1IDUwMSAzNjUgNDgzUTMzMCA0MTggMjY1IDM0MFEzNDMgMzE4IDM4MSAyOTVRNDE5IDI3MiA0MTkgMjM5UTQxOSAyMTcgNDA1IDE5OFEzOTEgMTgwIDM4MSAxODBRMzYyIDE4MCAzNTIgMjA0UTMyNyAyNjIgMjYzIDMxNVYtMTE4UTI2MyAtMTMxIDIyNiAtMTQzUTE4OCAtMTU1IDE4MiAtMTU1UTE3NyAtMTU1IDE3NyAtMTQ2TDE3OSAtMTAzUTE4MSAtNTQgMTgxIC0xMVpNNjcwIDIxNlE2NDQgODMgNTU1IC02UTQ2NiAtOTQgMjkxIC0xNjFMMjg1IC0xNDNRMzk4IC03NSA0NjEgLTE3UTUyNCA0MSA1NTYgMTA2UTU4NyAxNzEgNTk5IDI1MlE2MTEgMzMzIDYxNCA1ODNRNjc5IDU2OSA3MDMgNTYyUTcyNyA1NTQgNzI3IDU0NlE3MjcgNTM3IDcxNCA1MzBRNzAwIDUyMyA2OTcgNTEyUTY5NCA1MDIgNjk0IDQ3OFE2OTMgMzYwIDY3OCAyNjJRNzcxIDI0MyA3NzEgMjMwUTc3MSAyMjQgNzUwIDIwOVYtMThRNzUwIC00NSA3NjEgLTUxUTc3MiAtNTcgODIwIC01N1E4NDkgLTU3IDg2NiAtNDJRODgyIC0yOCA4OTQgMTdROTA2IDYyIDkxNyAxNThIOTM0UTkzMSA5OCA5MzEgNjBROTMxIDIyIDkzOCAtMVE5NDYgLTI0IDk2OCAtMzhROTgzIC00NyA5ODMgLTU2UTk4MyAtNjYgOTYyIC05MlE5NDIgLTExOSA5MTYgLTEyNlE4OTEgLTEzMyA4MTggLTEzM1E3NDQgLTEzMyA3MTYgLTEyNlE2ODggLTExOCA2NzkgLTk4UTY3MCAtNzcgNjcwIC0zMVoiIHRyYW5zZm9ybT0ibWF0cml4KDAuMDI0MyAwLjAgMC4wMDUyIC0wLjAyNDMwMTk2NDgzOTcxMDQ0NiA2LjE2MSAyNi4xMDEpIi8+PHBhdGggZD0iTTU0NiA1OThINDExUTM4NCA1OTggMzY5IDU5MUwzNDkgNjMxUTM3MCA2MjYgMzk5IDYyNkg1NDZRNTQ2IDc1MiA1NDQgNzY5UTY2MCA3NTQgNjYwIDczOVE2NjAgNzMyIDYzMSA3MjFWNjI2SDczOEw3NjkgNjc5UTc3NyA2OTMgNzg0IDY5M1E3ODkgNjkzIDgxOCA2NzBRODQ3IDY0OCA4NjcgNjMwUTg4NyA2MTMgODg3IDYwNlE4ODcgNTk4IDg2NyA1OThINjMxVjQ4OUg4MTlMODY0IDUzMlE4NzMgNTQxIDg4MSA1NDFRODg5IDU0MSA5MDcgNTI1UTkyNSA1MDkgOTQ2IDQ5NFE5NjYgNDc4IDk2NiA0NjZROTY2IDQ1NSA5NDQgNDUzUTkyMyA0NTEgOTA4IDQ0MlE4OTMgNDM0IDg3MCA0MTBRODQ4IDM4NSA4MDUgMzI4TDc4NiAzMzdRODA4IDM5MyA4MjYgNDU4SDM3NVEzNDggNDU4IDMzMyA0NTFMMzEzIDQ5NFEzMzQgNDg5IDM2MyA0ODlINTQ2Wk0xMDkgNzU2UTE5MyA3MjIgMjM1IDY5MFEyNzcgNjU5IDI3NyA2MjNRMjc3IDU5OCAyNjAgNTY5UTI0MyA1NDAgMjIzIDU0MFEyMTEgNTQwIDIwNyA1NDZRMjAzIDU1MyAyMDAgNTY4UTE5MCA2MTcgMTY2IDY1N1ExNDIgNjk3IDk5IDc0MVpNNDE3IDkwUTMwMyAtMjQgMjY2IC02NFEyMjkgLTEwMyAyMTcgLTEyMlEyMDUgLTE0MSAyMDAgLTE0MVExOTYgLTE0MSAxNzYgLTEyMFExNTYgLTEwMCAxMzMgLTY0UTE2MCAtMzkgMTY2IC0yM1ExNzIgLTcgMTcyIDM4VjM5MEg4NFE2NiAzOTAgNTEgMzg1TDI0IDQzMFE0MSA0MjUgNjYgNDI1SDE2M0wxODggNDY4UTE5MyA0NzcgMjAyIDQ3N1EyMTAgNDc3IDI1MyA0NTFRMjk2IDQyNSAyOTYgNDE0UTI5NiA0MDMgMjU3IDM4M1YxMkw0MDQgMTA0Wk02ODcgMTE3UTY4MSA5NCA2NzAgNzBRNzc4IDM5IDgzMSAxNVE4ODQgLTkgOTAyIC0zMlE5MTkgLTU0IDkxOSAtODZROTE5IC0xMTkgOTEwIC0xMzdROTAwIC0xNTUgODg0IC0xNTVRODY5IC0xNTUgODU1IC0xMzBRODM0IC05MyA3ODAgLTQyUTcyNSA4IDY1OCA0N1E1NzEgLTEwMCAyNjkgLTE3MEwyNjIgLTE1MlE1NTAgLTQyIDYwNCAxMTdIMzg1UTM2NCAxMTcgMzQyIDExMUwzMjUgMTUyUTM0NiAxNDcgMzc1IDE0N0g2MTJRNjMzIDI2NiA2MzAgNDQzUTc1MyA0MjAgNzUzIDQwOFE3NTMgNDAzIDczNyAzOTZRNzIxIDM4OCA3MTYgMzc4UTcxMiAzNjcgNzExIDM0MFE3MDggMjQyIDY5MyAxNDdINzkxTDgzMSAyMDNRODM4IDIxNCA4NDUgMjE0UTg1NSAyMTQgOTA1IDE3OFE5NTUgMTQzIDk1NSAxMzBROTU1IDExNyA5MzUgMTE3Wk00MTggNDMzUTUxNCA0MTMgNTQ0IDM5NlE1NzUgMzc4IDU3NSAzNTBRNTc1IDMyMSA1NjUgMzA0UTU1NSAyODYgNTQyIDI4NlE1MjkgMjg2IDUyMSAzMDVRNTA5IDMzMSA0ODAgMzYyUTQ1MSAzOTMgNDEyIDQxOFpNMzYwIDMyOFE0NjUgMjkzIDQ5NyAyNzRRNTI5IDI1NiA1MjkgMjMwUTUyOSAyMDQgNTE0IDE4MFE0OTkgMTU2IDQ5MCAxNTZRNDgxIDE1NiA0NzYgMTYxUTQ3MiAxNjYgNDY1IDE4MVE0MjcgMjYxIDM1NCAzMTFaIiB0cmFuc2Zvcm09Im1hdHJpeCgwLjAyNDMgMC4wIDAuMDA1MiAtMC4wMjQzMDE5NjQ4Mzk3MTA0NDYgMzAuOTAxIDUyLjUyOCkiLz48L2c+PC9zdmc+">
+
+<style>
+/* ── Outline 模式：每节一句话核心要点，无成段正文 ── */
+/* 三个报告模板共用的基础样式：色板、折叠块与段落时间戳胶囊。 */
+*, *::before, *::after { box-sizing: border-box; }
+
+:root {
+  --ink: #23292e;
+  --ink-soft: #4b555d;
+  --ink-mute: #7a848c;
+  --line: #e3e7ea;
+  --line-strong: #d3d9dd;
+  --paper: #ffffff;
+  --page: #f2f4f6;
+  --accent: #0f6f8c;
+  --accent-soft: #eef6f8;
+  --accent-line: #cfe4ea;
+}
+
+html { -webkit-text-size-adjust: 100%; }
+
+.attribution a {
+  color: var(--accent);
+  text-decoration: none;
+  border-bottom: 1px solid var(--accent-line);
+  word-break: break-all;
+}
+.attribution a:hover { border-bottom-color: var(--accent); }
+
+/* ── 折叠块（视频简介 / 来源说明）── */
+.meta-fold > summary,
+.sources > summary {
+  padding: 10px 16px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  cursor: pointer;
+  list-style: none;
+}
+.meta-fold > summary::-webkit-details-marker,
+.sources > summary::-webkit-details-marker { display: none; }
+.meta-fold > summary::before,
+.sources > summary::before {
+  content: "▸";
+  display: inline-block;
+  margin-right: 8px;
+  color: var(--ink-mute);
+  transition: transform .16s ease;
+}
+.meta-fold[open] > summary::before,
+.sources[open] > summary::before { transform: rotate(90deg); }
+.meta-fold-body {
+  padding: 2px 16px 16px;
+  font-size: 15px;
+  line-height: 1.8;
+  color: var(--ink-soft);
+}
+.meta-fold-body > :first-child { margin-top: 0; }
+.meta-fold-body > :last-child { margin-bottom: 0; }
+
+/* ── 段落时间戳跳转胶囊（程序注入，非 LLM 输出）── */
+.ts-jump {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  text-decoration: none;
+  vertical-align: middle;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  /* 胶囊可能被注入成 grid/flex 子项（如容器自身带 data-source-units），
+     显式禁止两个方向被拉伸，否则 border-radius:999px 会放大成椭圆 */
+  justify-self: start;
+  align-self: start;
+  flex: 0 0 auto;
+  width: auto;
+  height: auto;
+}
+.ts-jump:hover { background: #ffffff; border-color: var(--accent); }
+/* 证据胶囊：悬停 / 键盘聚焦时浮出对应转写原话；pointer-events:none 不挡点击跳原视频 */
+.ts-jump { position: relative; }
+.ts-evidence {
+  display: none; position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 20;
+  width: min(360px, 72vw); padding: 10px 12px;
+  background: var(--paper); color: var(--ink);
+  border: 1px solid var(--line-strong); border-radius: 6px;
+  font-family: inherit; font-size: 12px; line-height: 1.65;
+  font-variant-numeric: tabular-nums; letter-spacing: normal;
+  text-align: left; white-space: normal; pointer-events: none;
+}
+.ts-jump:hover .ts-evidence,
+.ts-jump:focus-visible .ts-evidence { display: block; }
+.ts-evidence-title {
+  display: block; margin-bottom: 6px; font-size: 11px; font-weight: 600;
+  color: var(--accent); letter-spacing: .5px;
+}
+.ts-evidence-item { display: block; padding: 4px 0; border-top: 1px solid var(--line); }
+.ts-evidence-item:first-of-type { border-top: 0; }
+.ts-evidence-time { color: var(--accent); margin-right: 6px; }
+.ts-evidence-text { color: var(--ink-soft); }
+.ts-evidence-more { display: block; margin-top: 4px; color: var(--ink-mute); font-size: 11px; }
+
+/* ── 动效偏好：减少动态时保留状态切换、去掉位移 ── */
+@media (prefers-reduced-motion: reduce) {
+  .meta-fold > summary::before,
+  .sources > summary::before { transition: none; }
+}
+
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  font-size: 18px;
+  line-height: 1.75;
+  line-break: strict;
+  overflow-wrap: break-word;
+}
+
+.report-canvas {
+  width: 820px;
+  max-width: calc(100% - 32px);
+  margin: 40px auto;
+  padding: 48px 52px 56px;
+  background: var(--paper);
+  border-radius: 26px;
+  box-shadow: 0 10px 34px rgba(24, 38, 50, .09);
+}
+
+/* ── 页首 ── */
+.report-head {
+  margin: 0 0 30px;
+  padding: 0 0 24px;
+  border-bottom: 1px solid var(--line);
+}
+.report-head h1 {
+  margin: 0 0 10px;
+  font-size: 31px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: .01em;
+}
+.subtitle {
+  margin: 0 0 16px;
+  font-size: 18px;
+  line-height: 1.7;
+  color: var(--ink-soft);
+}
+.lead {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.85;
+  text-align: justify;
+}
+.attribution {
+  margin: 16px 0 0;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink-mute);
+}
+/* ── 折叠块（视频简介 / 来源说明）── */
+.meta-fold,
+.sources {
+  margin: 18px 0 0;
+  background: #fafbfc;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.sources { margin: 0; }
+
+/* ── 正文：节标题编号由 CSS 计数器生成 ── */
+.report-body { font-size: 18px; }
+.report-body > :first-child { margin-top: 0; }
+.report-body { counter-reset: outline-sec; }
+.report-body h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 34px 0 12px;
+  padding-bottom: 8px;
+  font-size: 22px;
+  line-height: 1.45;
+  font-weight: 700;
+  border-bottom: 1px solid var(--line);
+  counter-increment: outline-sec;
+}
+.report-body h2::before {
+  content: counter(outline-sec, decimal-leading-zero);
+  flex: 0 0 auto;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── .keyline 一句话核心要点（本模式唯一组件）── */
+.keyline {
+  margin: 12px 0;
+  padding: 14px 18px;
+  font-size: 17px;
+  line-height: 1.8;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  border-left: 3px solid var(--accent);
+  border-radius: 6px 14px 14px 6px;
+}
+.keyline > :first-child { margin-top: 0; }
+.keyline > :last-child { margin-bottom: 0; }
+
+/* ── 来源追溯标记：只用于人工核对，不产生任何视觉变化 ── */
+[data-source-units] { /* 追溯标记，不改变任何视觉样式 */ }
+
+/* ── 页尾 ── */
+.report-foot {
+  margin: 44px 0 0;
+  padding: 22px 0 0;
+  border-top: 1px solid var(--line);
+}
+.sources-body {
+  padding: 2px 16px 16px;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink-soft);
+}
+.sources-body > :first-child { margin-top: 0; }
+.sources-body > :last-child { margin-bottom: 0; }
+
+/* ── 响应式 ── */
+@media (max-width: 768px) {
+  body { font-size: 17px; }
+  .report-canvas {
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+    padding: 28px 20px 36px;
+    border-radius: 0;
+  }
+  .report-head h1 { font-size: 26px; }
+  .report-body h2 { font-size: 20px; }
+}
+
+/* ── 打印 ── */
+@media print {
+  body { background: #fff; }
+  .report-canvas {
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+    padding: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .report-body h2 { break-after: avoid; }
+  .keyline { break-inside: avoid; }
+}
+
+/* ── 动效偏好：减少动态时保留状态切换、去掉位移 ── */
+/* ── 视频截图（--frames 开启时由程序注入，非 LLM 输出）── */
+.report-figure { margin: 18px 0; }
+.report-figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+  border: 1px solid rgba(0, 0, 0, .08);
+}
+.report-figure figcaption {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #666666;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+</style>
+</head>
+<body>
+<main class="report-canvas">
+  <header class="report-head">
+    <h1>示例报告：机制、证据与边界</h1>
+    <p class="subtitle">一句话副标题</p>
+    <p class="lead">导语：本报告重组了视频的论证结构，并标注全部证据来源。</p>
+    <p class="attribution">Bilibili · UP主：示例UP主 · 《示例视频：从机制到结论》<br><a href="https://www.bilibili.com/video/BV1xx411c7mD" target="_blank" rel="noopener">https://www.bilibili.com/video/BV1xx411c7mD</a></p>
+    <details class="meta-fold">
+      <summary>视频简介</summary>
+      <div class="meta-fold-body">这是一段视频简介，用于验证简介折叠块。</div>
+    </details>
+  </header>
+
+  <!--
+    组件用法参考（由正文片段使用，模板本身不渲染示例）
+      keyline    一句话核心要点：div.keyline，内部放一句话；每节恰好一个
+    节标题不写编号与时间戳，编号由 CSS 计数器自动生成
+    追溯：keyline 外层包 div 并加 data-source-units 属性，属性值引用本节来源单元 id
+  -->
+
+  <article class="report-body">
+<div class="callout" data-source-units="u0001,u0003"><p><strong>核心判断</strong>：模板渲染产物应当是自包含且可复现的。</p></div>
+<p data-source-units="u0002">正文段落引用第二条转写，用于校验 data-source-units 与来源映射。</p>
+<p>普通正文段落，不含来源标注。</p>
+  </article>
+
+  <footer class="report-foot">
+    <details class="sources">
+      <summary>来源与处理说明</summary>
+      <div class="sources-body"><p>原视频：<a href="https://www.bilibili.com/video/BV1xx411c7mD" target="_blank" rel="noopener">https://www.bilibili.com/video/BV1xx411c7mD</a></p>
+<p>阅读模式：Outline；信息结构：argument</p>
+<p>转写：dashscope / paraformer-v2；转写单元 3（subtitle 3）</p>
+<p>LLM：plan-model / write-model</p>
+<p>生成时间：2026-01-02 03:04</p>
+<p>正文中 data-source-units 属性指向 transcript.jsonl 的转写单元 id，可据此回溯原文。</p>
+<p>本报告由转写稿重组生成，可能存在转写或理解误差；关键信息请以原视频为准。</p></div>
+    </details>
+  </footer>
+</main>
+<script>
+/* 外部链接新窗口打开；站内锚点（章节导航）不受影响 */
+(function () {
+  var links = document.querySelectorAll('a[href^="http"]');
+  for (var i = 0; i < links.length; i++) {
+    links[i].target = '_blank';
+    links[i].rel = 'noopener noreferrer';
+  }
+})();
+</script>
+
+<script>window.__VTSRC={"u0001":{"t":0.0,"s":"\u8fd9\u662f\u7b2c\u4e00\u53e5\u8f6c\u5199\u539f\u8bdd\uff0c\u5305\u542b <angle> & \u7b26\u53f7\u3002"},"u0002":{"t":12.5,"s":"\u8fd9\u662f\u7b2c\u4e8c\u53e5\u8f6c\u5199\u539f\u8bdd\uff0c\u7528\u6765\u9a8c\u8bc1\u8bc1\u636e\u80f6\u56ca\u3002"},"u0003":{"t":24.0,"s":"\u8fd9\u662f\u7b2c\u4e09\u53e5\u8f6c\u5199\u539f\u8bdd\u3002"}};</script>
+<script>window.__VTS=[0.0,12.5,24.0];</script>
+<script>
+/* 段落级时间戳跳转 + 证据胶囊：核心判断段落旁的胶囊 → 新标签打开原视频对应时刻；
+   悬停 / 键盘聚焦时浮出该段落引用的转写原话（window.__VTSRC，按需注入）。
+   时间映射由程序注入（window.__VTS / __VTSRC）；本地文件或映射缺失时不装饰。 */
+(function () {
+  var map = window.__VTS;
+  var srcMap = window.__VTSRC || {};
+  if (!map || !map.length) { return; }
+  var origin = document.querySelector('.attribution a[href^="http"]');
+  if (!origin) { return; }
+  var base = origin.getAttribute('href');
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function stamp(seconds) {
+    var total = Math.max(0, Math.round(seconds));
+    var h = Math.floor(total / 3600);
+    var m = Math.floor((total % 3600) / 60);
+    var s = total % 60;
+    return (h ? h + ':' + pad(m) : pad(m)) + ':' + pad(s);
+  }
+  function resolve(ids) {
+    var best = -1;
+    for (var i = 0; i < ids.length; i++) {
+      var m = /^u(\d+)$/.exec(ids[i]);
+      if (!m) { continue; }
+      var seconds = map[parseInt(m[1], 10) - 1];
+      if (typeof seconds === 'number' && seconds >= 0 && (best < 0 || seconds < best)) {
+        best = seconds;
+      }
+    }
+    return best;
+  }
+  function clip(text) {
+    var s = String(text || "");
+    return s.length > 180 ? s.slice(0, 180) + "…" : s;
+  }
+  function evidence(link, seconds, ids) {
+    var items = [];
+    for (var k = 0; k < ids.length; k++) {
+      var src = srcMap[ids[k]];
+      if (src) { items.push(src); }
+    }
+    if (!items.length) { return; }
+    var tip = document.createElement("span");
+    tip.className = "ts-evidence";
+    tip.setAttribute("aria-hidden", "true");
+    var title = document.createElement("span");
+    title.className = "ts-evidence-title";
+    title.textContent = "转写原话";
+    tip.appendChild(title);
+    var lines = [];
+    items.slice(0, 3).forEach(function (item) {
+      var row = document.createElement("span");
+      row.className = "ts-evidence-item";
+      var time = document.createElement("span");
+      time.className = "ts-evidence-time";
+      time.textContent = stamp(item.t);
+      var text = document.createElement("span");
+      text.className = "ts-evidence-text";
+      text.textContent = clip(item.s);
+      row.appendChild(time);
+      row.appendChild(text);
+      tip.appendChild(row);
+      lines.push(stamp(item.t) + " " + clip(item.s));
+    });
+    if (items.length > 3) {
+      var more = document.createElement("span");
+      more.className = "ts-evidence-more";
+      more.textContent = "另有 " + (items.length - 3) + " 段引用";
+      tip.appendChild(more);
+    }
+    link.appendChild(tip);
+    link.title = lines.join("\n"); /* 触屏 / 辅助技术的兜底提示 */
+  }
+  var blocks = document.querySelectorAll("[data-source-units]");
+  for (var j = 0; j < blocks.length; j++) {
+    var ids = (blocks[j].getAttribute("data-source-units") || "").split(",").map(function (x) {
+      return x.trim();
+    });
+    var seconds = resolve(ids);
+    if (seconds < 0) { continue; }
+    var link = document.createElement("a");
+    link.className = "ts-jump";
+    link.href = base + (base.indexOf("?") >= 0 ? "&" : "?") + "t=" + Math.round(seconds);
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = "▷ " + stamp(seconds);
+    evidence(link, seconds, ids);
+    blocks[j].appendChild(link);
+  }
+})();
+</script>
+
+</body>
+</html>

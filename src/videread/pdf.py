@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import shutil
 import tempfile
+import threading
 from pathlib import Path
 
 from . import execution
@@ -28,6 +29,18 @@ _CANDIDATES = (
     "/usr/bin/microsoft-edge",
     "/usr/bin/google-chrome",
 )
+
+# 同一产物的并发导出（Web 里点两次 / 批量导出撞上单份导出）不能同时写
+# 同一个目标文件：按输出路径加进程内锁，缓存检查与替换都在锁内完成。
+_artifact_locks: dict[str, threading.Lock] = {}
+_artifact_locks_guard = threading.Lock()
+
+
+def artifact_lock(path: Path) -> threading.Lock:
+    """取某个导出产物的进程内锁（key 为解析后的绝对路径）。"""
+    key = str(path.resolve())
+    with _artifact_locks_guard:
+        return _artifact_locks.setdefault(key, threading.Lock())
 
 
 def find_browser(settings: Settings | None = None) -> str | None:
@@ -87,50 +100,55 @@ def export_pdf(html_path: Path, out_pdf: Path, settings: Settings | None = None)
     html_path = html_path.resolve()
     out_pdf = out_pdf.resolve()
     out_pdf.parent.mkdir(parents=True, exist_ok=True)
-    if out_pdf.is_file() and out_pdf.stat().st_mtime >= html_path.stat().st_mtime:
-        return out_pdf
+    with artifact_lock(out_pdf):
+        # 缓存判定与替换必须在同一把锁内：两个并发请求都看到旧产物时会各起一次浏览器
+        if out_pdf.is_file() and out_pdf.stat().st_mtime >= html_path.stat().st_mtime:
+            return out_pdf
 
-    browser = find_browser(settings)
-    if browser is None:
-        raise PdfError(
-            "未找到 Edge / Chrome，无法导出 PDF。"
-            "请安装 Microsoft Edge，或用 PDF_BROWSER_BIN 指定浏览器路径"
-        )
-
-    # 独立的临时用户数据目录：避免与正在运行的浏览器实例冲突，用完即删
-    profile = tempfile.mkdtemp(prefix="videread-pdf-")
-    temp_dir = Path(tempfile.mkdtemp(prefix="videread-pdf-print-"))
-    try:
-        # 打印的是展开折叠块后的副本：report.html 本体保持默认收起的交互
-        print_html = temp_dir / html_path.name
-        print_html.write_text(
-            expand_details(html_path.read_text(encoding="utf-8")), encoding="utf-8"
-        )
-        cmd = browser_command(
-            browser,
-            profile,
-            "--no-pdf-header-footer",
-            f"--print-to-pdf={out_pdf}",
-            print_html.resolve().as_uri(),
-        )
-        result = execution.run_command(
-            cmd,
-            timeout=PDF_TIMEOUT_SEC,
-            error_cls=PdfError,
-            missing_message=lambda program: f"浏览器启动失败（{program} 已不存在）",
-            timeout_message=lambda seconds, _program: f"PDF 导出超时（{seconds:.0f}s）",
-        )
-        if result.returncode not in (0, None) and not valid_artifact(
-            out_pdf, b"%PDF-"
-        ):
+        browser = find_browser(settings)
+        if browser is None:
             raise PdfError(
-                f"PDF 导出失败（退出码 {result.returncode}）："
-                f"{result.stderr.strip()[-500:]}"
+                "未找到 Edge / Chrome，无法导出 PDF。"
+                "请安装 Microsoft Edge，或用 PDF_BROWSER_BIN 指定浏览器路径"
             )
-    finally:
-        shutil.rmtree(profile, ignore_errors=True)
-        shutil.rmtree(temp_dir, ignore_errors=True)
 
-    if not valid_artifact(out_pdf, b"%PDF-"):
-        raise PdfError(f"PDF 导出失败：浏览器未产出有效文件 {out_pdf}")
-    return out_pdf
+        # 先写临时文件，校验通过后再原子替换目标；失败时旧产物保持原样
+        tmp_pdf = out_pdf.with_name(out_pdf.stem + ".tmp.pdf")
+        # 独立的临时用户数据目录：避免与正在运行的浏览器实例冲突，用完即删
+        profile = tempfile.mkdtemp(prefix="videread-pdf-")
+        temp_dir = Path(tempfile.mkdtemp(prefix="videread-pdf-print-"))
+        try:
+            # 打印的是展开折叠块后的副本：report.html 本体保持默认收起的交互
+            print_html = temp_dir / html_path.name
+            print_html.write_text(
+                expand_details(html_path.read_text(encoding="utf-8")), encoding="utf-8"
+            )
+            cmd = browser_command(
+                browser,
+                profile,
+                "--no-pdf-header-footer",
+                f"--print-to-pdf={tmp_pdf}",
+                print_html.resolve().as_uri(),
+            )
+            result = execution.run_command(
+                cmd,
+                timeout=PDF_TIMEOUT_SEC,
+                error_cls=PdfError,
+                missing_message=lambda program: f"浏览器启动失败（{program} 已不存在）",
+                timeout_message=lambda seconds, _program: f"PDF 导出超时（{seconds:.0f}s）",
+            )
+            if result.returncode not in (0, None) and not valid_artifact(tmp_pdf, b"%PDF-"):
+                raise PdfError(
+                    f"PDF 导出失败（退出码 {result.returncode}）："
+                    f"{result.stderr.strip()[-500:]}"
+                )
+        finally:
+            shutil.rmtree(profile, ignore_errors=True)
+            shutil.rmtree(temp_dir, ignore_errors=True)
+            if not valid_artifact(tmp_pdf, b"%PDF-"):
+                tmp_pdf.unlink(missing_ok=True)
+
+        if not valid_artifact(tmp_pdf, b"%PDF-"):
+            raise PdfError(f"PDF 导出失败：浏览器未产出有效文件 {out_pdf}")
+        tmp_pdf.replace(out_pdf)
+        return out_pdf

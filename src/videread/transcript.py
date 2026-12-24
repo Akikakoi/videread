@@ -13,6 +13,7 @@ from pathlib import Path
 from .asr.base import AsrSegment
 from .config import TRANSCRIPT_MAX_CHARS
 from .errors import VidereadError
+from .fsutil import atomic_write_text
 
 # 句末标点优先在此断句；未命中时退化到逗号类停顿
 _SENTENCE_END = "。！？!?；;"
@@ -58,6 +59,12 @@ def _is_cjk(char: str) -> bool:
     )
 
 
+def _needs_space(left: str, right: str) -> bool:
+    return bool(left) and bool(right) and not (
+        left[-1].isspace() or right[0].isspace() or _is_cjk(left[-1]) or _is_cjk(right[0])
+    )
+
+
 def _join_parts(parts: list[str]) -> str:
     """拼接文本片段：中日韩相邻不加空格，拉丁文字之间补一个空格。
 
@@ -71,10 +78,7 @@ def _join_parts(parts: list[str]) -> str:
         if not out:
             out = part
             continue
-        if out[-1].isspace() or part[0].isspace() or _is_cjk(out[-1]) or _is_cjk(part[0]):
-            out += part
-        else:
-            out += " " + part
+        out += (" " if _needs_space(out, part) else "") + part
     return out
 
 
@@ -164,12 +168,15 @@ def build_units(
         buffer_chars = 0
 
     for text, start, end in pieces:
-        if buffer_text and buffer_chars + len(text) > max_chars:
+        # 合并时 Latin 片段之间会补空格，容量核算必须把它算进去
+        extra = 1 if buffer_text and _needs_space(buffer_text[-1], text) else 0
+        if buffer_text and buffer_chars + extra + len(text) > max_chars:
             flush()
+            extra = 0
         if not buffer_text:
             buffer_start = start
         buffer_text.append(text)
-        buffer_chars += len(text)
+        buffer_chars += extra + len(text)
         buffer_end = end
         # 已接近容量且句意完整时提前断句，提升可读性
         if buffer_chars >= max_chars * 0.6 and text[-1:] in _SENTENCE_END:
@@ -278,22 +285,25 @@ def merge_subtitles(units: list[TranscriptUnit], srt: Path) -> list[TranscriptUn
 
 
 def write_jsonl(units: list[TranscriptUnit], path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="\n") as fh:
-        for unit in units:
-            fh.write(
-                json.dumps(
-                    {
-                        "id": unit.id,
-                        "start": round(unit.start, 1),
-                        "end": round(unit.end, 1),
-                        "text": unit.text,
-                        "source": unit.source,
-                    },
-                    ensure_ascii=False,
-                )
-            )
-            fh.write("\n")
+    lines = [
+        json.dumps(
+            {
+                "id": unit.id,
+                "start": round(unit.start, 1),
+                "end": round(unit.end, 1),
+                "text": unit.text,
+                "source": unit.source,
+            },
+            ensure_ascii=False,
+        )
+        for unit in units
+    ]
+    atomic_write_text(
+        path,
+        "".join(line + "\n" for line in lines),
+        encoding="utf-8",
+        newline="\n",
+    )
 
 
 def load_units(path: Path) -> list[TranscriptUnit]:
@@ -329,5 +339,9 @@ def units_to_markdown(units: list[TranscriptUnit]) -> str:
 
 def write_markdown(units: list[TranscriptUnit], path: Path) -> None:
     """人 / 模型可读形态（§5.3）。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(units_to_markdown(units) + "\n", encoding="utf-8", newline="\n")
+    atomic_write_text(
+        path,
+        units_to_markdown(units) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )

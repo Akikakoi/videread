@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests.conftest import MINIMAL_JPEG
 from videread.frames import clip_bounds, inject_figures, plan_points
 from videread.report import Outline, OutlineSection
 from videread.transcript import TranscriptUnit
@@ -52,7 +53,7 @@ def test_inject_figures_inserts_after_h2(tmp_path: Path) -> None:
     parts = ['<h2><span class="num">1</span>预热</h2>\n<p>正文一</p>', "<h2>验证</h2>\n<p>正文二</p>"]
 
     frame = tmp_path / "s1.jpg"
-    frame.write_bytes(b"\xff\xd8fakejpeg")
+    frame.write_bytes(MINIMAL_JPEG)
     # 传入精确截图点：图注展示该时刻（s1 覆盖 0-30s，中点 15s）
     injected = inject_figures(parts, outline, {"s1": frame}, {"s1": 15.0})
 
@@ -80,5 +81,42 @@ def test_has_frames(tmp_path):
     frames.mkdir()                                       # 截图阶段降级失败：目录在但没有产物
     assert not has_frames(tmp_path)
 
-    (frames / "s1.jpg").write_bytes(b"\xff\xd8\xff")  # 有效产物
+    (frames / "s1.jpg").write_bytes(MINIMAL_JPEG)  # 有效产物
     assert has_frames(tmp_path)
+
+
+def test_extract_frame_writes_atomically(tmp_path, monkeypatch):
+    """抽帧失败时旧截图不被半截 JPEG 覆盖，临时文件也不残留。"""
+    from types import SimpleNamespace
+
+    from videread import frames
+
+    dest = tmp_path / "s1.jpg"
+    dest.write_bytes(b"old-jpeg")
+    commands: list[list[str]] = []
+    fail = {"now": False}
+
+    def fake_run(cmd, **kwargs):
+        commands.append(cmd)
+        Path(cmd[-1]).write_bytes(b"half-jpeg" if fail["now"] else MINIMAL_JPEG)
+        if fail["now"]:
+            return SimpleNamespace(returncode=1, stderr="ffmpeg aborted")
+        return SimpleNamespace(returncode=0, stderr="")
+
+    monkeypatch.setattr(frames.execution, "run_command", fake_run)
+    monkeypatch.setattr("videread.audio.ffmpeg_bin", lambda settings=None: "ffmpeg")
+
+    fail["now"] = True
+    try:
+        frames.extract_frame(tmp_path / "clip.mp4", dest, at=3.0)
+    except frames.FramesError:
+        pass
+    else:
+        raise AssertionError("抽帧失败应抛 FramesError")
+    assert Path(commands[-1][-1]).name == "s1.tmp.jpg"
+    assert dest.read_bytes() == b"old-jpeg"
+    assert not (tmp_path / "s1.tmp.jpg").exists()
+
+    fail["now"] = False
+    frames.extract_frame(tmp_path / "clip.mp4", dest, at=3.0)
+    assert dest.read_bytes() == MINIMAL_JPEG

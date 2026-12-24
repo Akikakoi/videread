@@ -78,6 +78,15 @@ class LlmClient:
                 )
             return self._client
 
+    def close(self) -> None:
+        """释放 SDK 的 httpx 连接池；长驻 Web 服务每个任务结束都该调用。"""
+        client = self._client
+        self._client = None
+        if client is not None:
+            close = getattr(client, "close", None)
+            if callable(close):
+                close()
+
     def complete(
         self,
         *,

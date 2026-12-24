@@ -21,6 +21,7 @@ from .config import (
     Settings,
 )
 from .errors import FramesError
+from .fsutil import atomic_binary_dest, jpeg_is_complete
 from .report import Outline
 from .transcript import TranscriptUnit, format_time
 
@@ -81,35 +82,35 @@ def extract_frame(
     """从视频文件抽出第 `at` 秒的一帧，缩放到统一宽度后存为 JPEG。"""
     from .audio import ffmpeg_bin
 
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [
-        ffmpeg_bin(settings),
-        "-hide_banner",
-        "-nostdin",
-        "-y",
-        "-ss",
-        f"{max(0.0, at):.3f}",
-        "-i",
-        str(src),
-        "-frames:v",
-        "1",
-        "-vf",
-        f"scale={FRAME_WIDTH}:-2",
-        "-q:v",
-        str(FRAME_JPEG_QUALITY),
-        str(dest),
-    ]
-    result = execution.run_command(
-        cmd,
-        timeout=300,
-        error_cls=FramesError,
-        missing_message=lambda program: f"无法执行外部程序：{program}",
-        timeout_message=lambda seconds, program: f"抽帧超时（{seconds:.0f}s）：{program}",
-    )
-    if result.returncode != 0 or not dest.is_file() or dest.stat().st_size == 0:
-        raise FramesError(
-            f"抽帧失败：{src.name} @ {at:.1f}s\n{result.stderr.strip()[-800:]}"
+    with atomic_binary_dest(dest, validator=jpeg_is_complete) as tmp:
+        cmd = [
+            ffmpeg_bin(settings),
+            "-hide_banner",
+            "-nostdin",
+            "-y",
+            "-ss",
+            f"{max(0.0, at):.3f}",
+            "-i",
+            str(src),
+            "-frames:v",
+            "1",
+            "-vf",
+            f"scale={FRAME_WIDTH}:-2",
+            "-q:v",
+            str(FRAME_JPEG_QUALITY),
+            str(tmp),
+        ]
+        result = execution.run_command(
+            cmd,
+            timeout=300,
+            error_cls=FramesError,
+            missing_message=lambda program: f"无法执行外部程序：{program}",
+            timeout_message=lambda seconds, program: f"抽帧超时（{seconds:.0f}s）：{program}",
         )
+        if result.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
+            raise FramesError(
+                f"抽帧失败：{src.name} @ {at:.1f}s\n{result.stderr.strip()[-800:]}"
+            )
 
 
 def to_data_uri(path: Path) -> str:
@@ -161,4 +162,4 @@ def has_frames(out_dir: Path) -> bool:
     不给这个出口）。截图阶段降级失败的 run 没有 frames/，照常可导出。
     """
     frames = frame_dir(out_dir)
-    return frames.is_dir() and any(frames.glob("*.jpg"))
+    return frames.is_dir() and any(jpeg_is_complete(p) for p in frames.glob("*.jpg"))

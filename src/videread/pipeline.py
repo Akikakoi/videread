@@ -45,6 +45,7 @@ from .errors import (
     UsageError,
     VidereadError,
 )
+from .fsutil import atomic_write_text, jpeg_is_complete, wav_is_complete
 from .report import (
     LlmClient,
     Outline,
@@ -77,6 +78,15 @@ _SUBTITLE_MIN_COVERAGE = 0.5
 
 def _nonempty(path: Path) -> bool:
     return path.is_file() and path.stat().st_size > 0
+
+
+def _close_llm_client(client: LlmClient | None) -> None:
+    """释放 LLM SDK 的连接池；任务里可能先后用过规划与写作两个客户端。"""
+    if client is None:
+        return
+    close = getattr(client, "close", None)
+    if callable(close):
+        close()
 
 
 def _resolve_run_dir(out_root: Path, base_id: str, fresh: bool) -> Path:
@@ -193,7 +203,7 @@ def _sync_mode(run_dir: Path, mode: str) -> bool:
         shutil.rmtree(run_dir / "sections", ignore_errors=True)
     with contextlib.suppress(OSError):
         # 标记写失败不该阻断报告；下次按首次运行处理
-        marker.write_text(mode + "\n", encoding="utf-8", newline="\n")
+        atomic_write_text(marker, mode + "\n", encoding="utf-8", newline="\n")
     return changed
 
 
@@ -226,7 +236,7 @@ def _sync_writing_model(
         shutil.rmtree(run_dir / "sections", ignore_errors=True)
     with contextlib.suppress(OSError):
         # 标记写失败不该阻断报告；下次按首次运行处理
-        marker.write_text(ident + "\n", encoding="utf-8", newline="\n")
+        atomic_write_text(marker, ident + "\n", encoding="utf-8", newline="\n")
     return changed
 
 
@@ -514,6 +524,9 @@ def run(
             for path in state.produced:
                 progress(f"  - {path}")
         raise
+    finally:
+        # 规划与写作客户端可能各建一次；无论成功、失败还是取消都释放连接
+        _close_llm_client(state.client)
 
 
 # ------------------------------------------------------------ [1/7] 下载
@@ -537,9 +550,10 @@ def _stage_download(state: _RunState) -> None:
 def _download_local(state: _RunState, local_path: Path) -> str:
     """本地文件：探测时长、构造 meta、统一时长上限。"""
     assert local_path is not None
+    local_uri = local_path.resolve().as_uri()
     run_dir = _resolve_run_dir(
         state.out_root,
-        download.make_run_id(local_path.resolve().as_uri(), "local"),
+        download.make_run_id(local_uri, "local"),
         state.fresh_dir,
     )
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -558,13 +572,30 @@ def _download_local(state: _RunState, local_path: Path) -> str:
     meta_path = run_dir / "meta.json"
     with trace.stage("download") as stage:
         cached = state.use_cache and _nonempty(meta_path)
+        meta: VideoMeta | None = None
         if cached:
-            meta = download.read_meta(meta_path)
+            try:
+                meta = download.read_meta(meta_path)
+            except (download.DownloadError, OSError, ValueError, TypeError):
+                meta = None
+            if meta is not None and (
+                meta.url != local_uri
+                or meta.bvid != "local"
+                or (meta_path.stat().st_mtime_ns < local_path.stat().st_mtime_ns)
+            ):
+                # meta.json 不属于当前本地文件，或本地文件在 meta 之后被替换/修改：
+                # 缓存已不可信，重新探测并覆盖 meta
+                state.progress(
+                    "提示：本地文件或 meta.json 与当前文件不一致，已重新探测元信息"
+                )
+                meta = None
+        if meta is not None:
             stage.detail["cached"] = True
             detail = _cached(f"meta.json  {meta.title}  时长 {format_time(meta.duration)}")
         else:
             duration = audio_mod.probe_duration(local_path, state.settings)
             meta = download.local_meta(local_path, duration)
+            cached = False
             stage.detail.update({"mode": "local", "duration": duration})
             detail = f"meta.json  {local_path.name}  时长 {format_time(duration)}"
         if meta.duration > MAX_VIDEO_DURATION_SEC:
@@ -611,17 +642,23 @@ def _download_remote(state: _RunState) -> str:
     )
     meta_cached = state.use_cache and _nonempty(guess_dir / "meta.json")
     if meta_cached:
-        meta = download.read_meta(guess_dir / "meta.json")
-        if download.canonical_url(meta.url) != download.canonical_url(url_text):
-            state.progress(
-                f"提示：{guess_dir.name} 的 meta.json 属于 {meta.url}，"
-                "与本次请求不一致，已重新抓取"
-            )
+        try:
+            meta = download.read_meta(guess_dir / "meta.json")
+        except (download.DownloadError, OSError, ValueError, TypeError):
+            state.progress(f"提示：{guess_dir.name} 的 meta.json 已损坏，已重新抓取")
             meta_cached = False
+        else:
+            if download.canonical_url(meta.url) != download.canonical_url(url_text):
+                state.progress(
+                    f"提示：{guess_dir.name} 的 meta.json 属于 {meta.url}，"
+                    "与本次请求不一致，已重新抓取"
+                )
+                meta_cached = False
     if meta_cached:
         run_dir = guess_dir
     else:
         run_dir, meta = _fetch_meta_with_subtitles(state, url_text)
+    assert meta is not None
     run_dir.mkdir(parents=True, exist_ok=True)
     if not state.use_cache and not state.fresh_dir:
         _clear_overwritten_artifacts(run_dir)
@@ -720,10 +757,15 @@ def _fetch_meta_with_subtitles(state: _RunState, url_text: str) -> tuple[Path, V
             state.out_root, download.make_run_id(meta.url, meta.bvid), state.fresh_dir
         )
         run_dir.mkdir(parents=True, exist_ok=True)
+        # 重新抓取后旧字幕不再可信：先清掉 run 目录里的旧 subtitle.*.srt，
+        # 否则本次没抓到（或语言集合变化）时 collect_subtitles 会把旧字幕
+        # 混进 meta，pick_subtitle 可能选中上一版的稿子。
+        for old in run_dir.glob("subtitle.*.srt"):
+            old.unlink(missing_ok=True)
         if staging.is_dir():
             for srt in sorted(staging.glob("subtitle.*.srt")):
                 srt.replace(run_dir / srt.name)
-            meta.subtitles = download.collect_subtitles(run_dir)
+        meta.subtitles = download.collect_subtitles(run_dir)
         return run_dir, meta
     finally:
         shutil.rmtree(staging, ignore_errors=True)
@@ -747,7 +789,7 @@ def _stage_audio(state: _RunState) -> None:
             # 由跑完后的统一清理兜底删除
             stage.detail["skipped"] = "ASR 已缓存，无需音频"
             detail = "ASR 已缓存，跳过音频处理"
-        elif state.use_cache and _nonempty(wav):
+        elif state.use_cache and wav_is_complete(wav):
             stage.detail["cached"] = True
             detail = _cached("16kHz 单声道 wav")
         else:
@@ -806,14 +848,20 @@ def _stage_asr(state: _RunState) -> None:
                 progress=state.progress,
                 cancel_check=state.cancel_check,
             )
-            segments = backend.transcribe(state.wav, duration=state.meta.duration)
+            try:
+                segments = backend.transcribe(state.wav, duration=state.meta.duration)
+            finally:
+                close = getattr(backend, "close", None)
+                if callable(close):
+                    close()
             write_raw_jsonl(segments, raw_path)
             state.asr_fresh = True
             failures = list(getattr(backend, "failures", []) or [])
             # 部分段失败仍可出报告，但不能当成完整缓存：留标记让下次只补失败段
             marker = state.run_dir / _ASR_PARTIAL
             if failures:
-                marker.write_text(
+                atomic_write_text(
+                    marker,
                     json.dumps(failures, ensure_ascii=False, indent=2) + "\n",
                     encoding="utf-8",
                     newline="\n",
@@ -841,6 +889,7 @@ def _stage_transcript(state: _RunState) -> None:
     jsonl_path = state.run_dir / "transcript.jsonl"
     markdown_path = state.run_dir / "transcript.md"
     with state.trace.stage("transcript") as stage:
+        units: list[TranscriptUnit] | None = None
         if (
             state.use_cache
             and not state.force_asr
@@ -849,10 +898,16 @@ def _stage_transcript(state: _RunState) -> None:
             and _nonempty(markdown_path)
             and _transcript_version_ok(state.run_dir)
         ):
-            units = load_units(jsonl_path)
+            try:
+                units = load_units(jsonl_path)
+            except (VidereadError, OSError, ValueError, TypeError):
+                # 半截 / 损坏的缓存按未命中处理，由下面重建，不让整次任务失败
+                units = None
+        if units is not None:
             stage.detail.update({"units": len(units), "cached": True})
             detail = _cached(f"{len(units)} 单元  u0001-u{len(units):04d}")
         else:
+            assert state.segments is not None
             units = build_units(state.segments)
             # 与字幕优先共用同一套语言优先级，避免出现「用中文字幕建稿、
             # 又被英文字幕覆盖」这类前后不一致
@@ -864,8 +919,11 @@ def _stage_transcript(state: _RunState) -> None:
                 raise AsrError("转写规范化后没有任何可用单元")
             write_jsonl(units, jsonl_path)
             write_markdown(units, markdown_path)
-            (state.run_dir / _TRANSCRIPT_VERSION).write_text(
-                f"{TRANSCRIPT_FORMAT_VERSION}\n", encoding="utf-8", newline="\n"
+            atomic_write_text(
+                state.run_dir / _TRANSCRIPT_VERSION,
+                f"{TRANSCRIPT_FORMAT_VERSION}\n",
+                encoding="utf-8",
+                newline="\n",
             )
             stage.detail["units"] = len(units)
             detail = f"{len(units)} 单元  u0001-u{len(units):04d}"
@@ -890,8 +948,12 @@ def _stage_outline(state: _RunState) -> None:
             and not state.asr_fresh
             and _nonempty(outline_path)
         ):
-            cached_outline = load_outline(outline_path)
-            if cached_outline.lang == state.lang:
+            try:
+                cached_outline = load_outline(outline_path)
+            except (LlmError, OSError, ValueError, TypeError):
+                cached_outline = None
+                stage.detail["outline_corrupt"] = True
+            if cached_outline is not None and cached_outline.lang == state.lang:
                 outline = cached_outline
                 stage.detail.update(
                     {
@@ -902,7 +964,7 @@ def _stage_outline(state: _RunState) -> None:
                     }
                 )
                 detail = _cached(f"{len(outline.sections)} 节  profile={outline.profile}")
-            else:
+            elif cached_outline is not None:
                 # 语言不同即缓存未命中：大纲与正文都要按新语言重出。
                 # 转写稿与 ASR 缓存不受影响（它们保持源语言）。
                 stage.detail["lang_changed"] = f"{cached_outline.lang} -> {state.lang}"
@@ -910,14 +972,18 @@ def _stage_outline(state: _RunState) -> None:
         if outline is None:
             assert state.units is not None and state.meta is not None
             client = LlmClient(state.settings)
-            outline = plan_outline(
-                state.meta,
-                state.units,
-                lang=state.lang,
-                client=client,
-                settings=state.settings,
-                progress=state.progress,
-            )
+            try:
+                outline = plan_outline(
+                    state.meta,
+                    state.units,
+                    lang=state.lang,
+                    client=client,
+                    settings=state.settings,
+                    progress=state.progress,
+                )
+            except BaseException:
+                _close_llm_client(client)
+                raise
             # 大纲重出意味着章节来源可能变了：旧截图与旧正文都不再可信。
             # 放在规划成功之后再清，规划失败时旧报告仍保持完整。
             _clear_frames(state.run_dir)
@@ -968,7 +1034,7 @@ def _stage_frames(state: _RunState) -> None:
                     if state.cancel_check is not None:
                         state.cancel_check()
                     dest = directory / f"{section_id}.jpg"
-                    if _nonempty(dest):
+                    if jpeg_is_complete(dest):
                         state.frame_files[section_id] = dest
                         state.progress(f"第 {section_id} 节截图缓存命中，跳过")
                         continue  # 断点续跑：已有的帧不重复抽
@@ -1001,8 +1067,9 @@ def _stage_frames(state: _RunState) -> None:
                 detail = f"{len(state.frame_files)}/{len(points)} 节"
             except CancelledError:
                 raise
-            except VidereadError as exc:
-                # 截图是增强能力：失败不阻断报告，已成功的帧照常内嵌
+            except (VidereadError, OSError) as exc:
+                # 截图是增强能力：任何可降级失败（含磁盘满 / 权限等 OSError）
+                # 都不阻断报告，已成功的帧照常内嵌
                 stage.detail["degraded"] = str(exc)[:300]
                 detail = f"截图失败已降级：{str(exc)[:80]}"
                 state.progress(f"提示：截图阶段降级，报告将以纯文字为主（{exc}）")
@@ -1024,6 +1091,7 @@ def _stage_sections(state: _RunState) -> None:
         )
         if not complete:
             # 逐节写作可能走了另一家厂商，不能沿用结构规划阶段的 client
+            _close_llm_client(state.client)
             state.client = LlmClient(state.write_settings)
         parts = write_sections(
             state.outline,
@@ -1086,7 +1154,15 @@ def _stage_render(state: _RunState) -> Path:
             and _nonempty(report_path)
         )
         if cached_ok:
-            html = report_path.read_text(encoding="utf-8")
+            try:
+                html = report_path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                html = ""
+            if not render.report_is_complete(html):
+                # 半截 / 损坏的报告（上次渲染中断、外部截断）不当作有效缓存
+                cached_ok = False
+                stage.detail["rerender_for_incomplete"] = True
+        if cached_ok:
             # 截图晚于报告生成时（如先跑完文字、再开 --frames 重跑），
             # 老报告里的帧数少于本次持有数，必须重新渲染而不是吃缓存
             if state.frame_files:

@@ -16,7 +16,9 @@ from videread.report.writer import (
     BRIEF_TARGET_MAX,
     BRIEF_TARGET_MIN,
     assemble_section,
+    brief_hard_max,
     check_brief_length,
+    existing_sections,
     sanitize_section_html,
     write_sections,
 )
@@ -37,7 +39,7 @@ def test_sanitize_drops_out_of_range_source_ids():
     )
     assert 'data-source-units="u0001"' in cleaned
     assert "u0002" not in cleaned
-    assert violations
+    assert violations == ["越界 source id 已剔除：u0002"]
 
 
 def test_sanitize_removes_empty_source_attribute():
@@ -54,8 +56,11 @@ def test_sanitize_strips_script_style_and_structural_tags():
     assert "<script" not in cleaned
     assert "<style" not in cleaned
     assert "<html" not in cleaned and "<body" not in cleaned
-    assert "<p>正文</p>" in cleaned
-    assert len(violations) >= 1
+    assert cleaned == "<p>正文</p>"
+    assert violations == [
+        "包含 <script> / <style>，已移除",
+        "包含 <html> / <body> / <head>，已移除",
+    ]
 
 
 def test_sanitize_strips_markdown_code_fence():
@@ -99,7 +104,7 @@ def test_assemble_section_brief_has_plain_h2():
 def test_sanitize_strips_markdown_markers():
     cleaned, violations = sanitize_section_html("<p>持续**三到十分钟**，属于__固定成本__。</p>", set())
     assert cleaned == "<p>持续三到十分钟，属于固定成本。</p>"
-    assert any("Markdown" in item for item in violations)
+    assert violations == ["包含 Markdown 强调标记，已去除"]
 
 
 def test_sanitize_strips_unknown_classes():
@@ -107,7 +112,7 @@ def test_sanitize_strips_unknown_classes():
         '<div class="callout comparison-item"><p>x</p></div>', set(), {"callout"}
     )
     assert cleaned == '<div class="callout"><p>x</p></div>'
-    assert any("comparison-item" in item for item in violations)
+    assert violations == ["未定义的 class 已剔除：comparison-item"]
 
 
 def test_sanitize_drops_class_attribute_when_all_classes_unknown():
@@ -313,11 +318,13 @@ def test_sanitize_strips_event_handlers_and_javascript_urls():
 
     cleaned, violations = sanitize_section_html(raw, {"u0001"}, set())
 
-    assert "onerror" not in cleaned
-    assert "javascript:" not in cleaned
-    assert 'data-source-units="u0001"' in cleaned
-    assert any("事件属性" in item for item in violations)
-    assert any("javascript:" in item for item in violations)
+    assert cleaned == (
+        '<div data-source-units="u0001"><img src="x"><a>链接</a></div>'
+    )
+    assert violations == [
+        "包含事件属性（on*），已移除",
+        "包含 javascript: / data:text/html 链接，已移除",
+    ]
 
 
 def test_sanitize_strips_interactive_tags_but_keeps_svg():
@@ -331,10 +338,11 @@ def test_sanitize_strips_interactive_tags_but_keeps_svg():
 
     cleaned, violations = sanitize_section_html(raw, {"u0001"}, set())
 
-    for tag in ("<iframe", "<form", "<input"):
-        assert tag not in cleaned
-    assert "<svg" in cleaned and "正文" in cleaned
-    assert any("可交互标签" in item for item in violations)
+    assert cleaned == (
+        '<div data-source-units="u0001"><svg viewBox="0 0 10 10">'
+        '<circle cx="5" cy="5" r="4"></circle></svg><p>正文</p></div>'
+    )
+    assert violations == ["包含 iframe / form 等可交互标签，已移除"]
 
 
 def test_assemble_section_escapes_heading():
@@ -346,3 +354,259 @@ def test_assemble_section_escapes_heading():
 
     assert "&lt;b&gt;标题&lt;/b&gt;" in html
     assert "<b>标题</b>" not in html
+
+
+def test_brief_limits_switch_by_language_variant():
+    assert brief_hard_max("zh") == 2400
+    assert brief_hard_max(" zh-CN ") == 2400
+    assert brief_hard_max("zh-hans") == 2400
+    assert brief_hard_max("") == 2400
+    assert brief_hard_max("en") == 1200
+    assert brief_hard_max("EN-US") == 1200
+
+    assert writer._norm_lang("  ZH-cn ") == "zh"
+    assert writer._norm_lang("EN") == "en"
+
+
+def test_check_brief_length_english_word_boundaries():
+    at_min = check_brief_length(["<p>" + "word " * 800 + "</p>"], lang="en")
+    assert at_min.chars == 800
+    assert at_min.issues == [] and not at_min.over_hard and at_min.unit == "词"
+
+    below = check_brief_length(["<p>" + "word " * 799 + "</p>"], lang="en")
+    assert below.issues and not below.over_hard
+
+    at_max = check_brief_length(["<p>" + "word " * 1100 + "</p>"], lang="en")
+    assert at_max.issues == [] and not at_max.over_hard
+
+    above = check_brief_length(["<p>" + "word " * 1101 + "</p>"], lang="en")
+    assert above.issues and not above.over_hard
+
+    at_hard = check_brief_length(["<p>" + "word " * 1200 + "</p>"], lang="en")
+    assert at_hard.issues and not at_hard.over_hard
+
+    over = check_brief_length(["<p>" + "word " * 1201 + "</p>"], lang="en")
+    assert over.issues and over.over_hard
+
+
+def test_sanitize_strips_js_url_and_handler_variants():
+    raw = (
+        '<div data-source-units="u0001">'
+        "<span onclick=alert(1)>x</span>"
+        "<a href='javascript:alert(2)'>y</a>"
+        '<img src="data:text/html,<script>alert(3)</script>">'
+        "</div>"
+    )
+
+    cleaned, violations = sanitize_section_html(raw, {"u0001"}, set())
+
+    assert cleaned == '<div data-source-units="u0001"><span>x</span><a>y</a><img></div>'
+    assert violations == [
+        "包含 <script> / <style>，已移除",
+        "包含事件属性（on*），已移除",
+        "包含 javascript: / data:text/html 链接，已移除",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected", "violation"),
+    [
+        # 属性前没有空白（引号后直接跟 onerror）也必须剥掉
+        ('<img src="x"onerror=alert(1)>', '<img src="x">', "包含事件属性（on*），已移除"),
+        # 斜杠分隔的 SVG 事件属性
+        ("<svg/onload=alert(1)>", "<svg>", "包含事件属性（on*），已移除"),
+        # 嵌套标签在一次替换后会重组出 script，必须循环清洗
+        (
+            "<scr<script></script>ipt>alert(1)</script>",
+            "",
+            "包含 <script> / <style>，已移除",
+        ),
+        # HTML 实体 / 控制字符编码的 javascript: 协议
+        (
+            '<a href="java&#x09;script:alert(1)">x</a>',
+            "<a>x</a>",
+            "包含 javascript: / data:text/html 链接，已移除",
+        ),
+        (
+            '<a href="&#106;avascript:alert(1)">x</a>',
+            "<a>x</a>",
+            "包含 javascript: / data:text/html 链接，已移除",
+        ),
+        # 协议相对地址与 https 外链图片：报告必须自包含
+        (
+            '<img src="//evil.example/x.png">',
+            "<img>",
+            "包含外部图片 / 媒体资源，已移除",
+        ),
+        (
+            '<img src="https://evil.example/x.png">',
+            "<img>",
+            "包含外部图片 / 媒体资源，已移除",
+        ),
+        # base 会改变相对地址解析，整标签删除
+        (
+            '<base href="//evil.example/">',
+            "",
+            "包含 iframe / form 等可交互标签，已移除",
+        ),
+        # data:image/svg+xml 里的脚本同样不能留
+        (
+            '<img src="data:image/svg+xml,<svg onload=alert(1)>">',
+            "<img>",
+            "包含 javascript: / data:text/html 链接，已移除",
+        ),
+        # SVG 命名空间链接
+        (
+            '<svg><a xlink:href="javascript:alert(1)">x</a></svg>',
+            "<svg><a>x</a></svg>",
+            "包含 javascript: / data:text/html 链接，已移除",
+        ),
+        # 危险 style（url(javascript:)）删除属性
+        (
+            '<div style="background:url(javascript:alert(1))">x</div>',
+            "<div>x</div>",
+            "包含危险 style 属性，已移除",
+        ),
+        # SVG SMIL 动画可改写属性（如把 onload 设成脚本），静态报告不需要
+        (
+            '<svg><set attributeName="onload" to="alert(1)"></set></svg>',
+            "<svg></svg>",
+            "包含 iframe / form 等可交互标签，已移除",
+        ),
+    ],
+)
+def test_sanitize_blocks_regex_bypass_variants(raw: str, expected: str, violation: str):
+    cleaned, violations = sanitize_section_html(raw, {"u0001"}, set())
+    assert cleaned == expected
+    assert violation in violations
+
+
+def test_sanitize_keeps_safe_data_image_and_layout_style():
+    raw = (
+        '<div style="width:80%">'
+        '<img src="data:image/png;base64,AAA" alt="图">'
+        '<a href="https://example.com">链接</a></div>'
+    )
+    cleaned, violations = sanitize_section_html(raw, {"u0001"}, set())
+    assert cleaned == raw
+    assert violations == []
+
+
+@pytest.mark.parametrize(
+    "tag",
+    ["iframe", "object", "embed", "form", "input", "button", "textarea", "select", "meta", "link"],
+)
+def test_sanitize_strips_each_interactive_tag(tag: str):
+    raw = f'<div data-source-units="u0001"><{tag} data-x="1">内容</{tag}><p>保留</p></div>'
+
+    cleaned, violations = sanitize_section_html(raw, {"u0001"}, set())
+
+    assert f"<{tag}" not in cleaned and f"</{tag}>" not in cleaned
+    assert "<p>保留</p>" in cleaned
+    assert any("可交互标签" in item for item in violations)
+
+
+def test_sanitize_normalizes_source_id_whitespace_and_reports_each_category():
+    cleaned, violations = sanitize_section_html(
+        '<div data-source-units=" u0001 , u0002, u0001 "><p>不是A而是B。并非C而是D。'
+        "不在于E而在于F。不在G而在H。不是A而是B。</p></div>",
+        {"u0001"},
+        None,
+    )
+
+    assert '<div data-source-units="u0001,u0001"><p>' in cleaned
+    assert violations == [
+        "越界 source id 已剔除：u0002",
+        "疑似禁用句式：「不是A而是」；「并非C而是」；「不在于E而在于」等",
+    ]
+
+
+def test_existing_sections_skips_missing_empty_and_foreign_files(tmp_path: Path):
+    assert existing_sections(tmp_path) == {}
+
+    sections = tmp_path / "sections"
+    sections.mkdir()
+    (sections / "s1.html").write_text("", encoding="utf-8")
+    (sections / "notes.html").write_text("<p>外来的</p>", encoding="utf-8")
+    (sections / "s2.html").write_text(
+        "<!--videread:lang=zh-->\n<p>中文</p>\n", encoding="utf-8"
+    )
+    (sections / "s3.html").write_text("x", encoding="utf-8")
+    (sections / "s4.html").write_text(
+        "<!--videread:lang=en-->\n<p>English</p>\n", encoding="utf-8"
+    )
+
+    found_zh = existing_sections(tmp_path, "zh")
+    found_en = existing_sections(tmp_path, "en")
+
+    assert set(found_zh) == {"s2", "s3"}
+    assert found_zh["s2"].strip() == "<p>中文</p>"
+    assert found_zh["s3"] == "x"
+    assert set(found_en) == {"s4"}
+    assert found_en["s4"].strip() == "<p>English</p>"
+
+
+def test_existing_sections_accepts_language_codes_with_underscore_or_digits(tmp_path: Path):
+    """未收录语言代码原样透传：下划线与数字不能让正文缓存永远失效。"""
+    sections = tmp_path / "sections"
+    sections.mkdir()
+    (sections / "s1.html").write_text(
+        "<!--videread:lang=zh_hans-->\n<p>中文</p>\n", encoding="utf-8"
+    )
+    (sections / "s2.html").write_text(
+        "<!--videread:lang=es-419-->\n<p>hola</p>\n", encoding="utf-8"
+    )
+
+    found = existing_sections(tmp_path, "zh_hans")
+    assert set(found) == {"s1"}
+    assert found["s1"].strip() == "<p>中文</p>"
+    assert set(existing_sections(tmp_path, "es-419")) == {"s2"}
+
+
+def test_write_sections_creates_nested_out_dir_and_falls_back_to_outline_lang(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    systems: list[str] = []
+
+    class _FakeLlm:
+        def __init__(self, _settings: object) -> None:
+            pass
+
+        def complete(self, *, system: str, **_kwargs: object) -> str:
+            systems.append(system)
+            return '<p data-source-units="u0001">中文正文</p>'
+
+    monkeypatch.setattr(writer, "LlmClient", _FakeLlm)
+    nested_out = tmp_path / "fresh" / "out"
+
+    parts = write_sections(_outline(1), _units(), out_dir=nested_out)
+
+    assert len(parts) == 1
+    assert '<h2><span class="num">1</span>第 1 章' in parts[0]
+    stored = (nested_out / "sections" / "s1.html").read_bytes()
+    assert stored.startswith(b"<!--videread:lang=zh-->\n")
+    assert b"\r\n" not in stored
+    assert "300-700 字" in systems[0]
+    assert "输出语言" not in systems[0]
+
+    class _NoLlm:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            raise AssertionError("语言回落到 outline.lang 后应命中缓存")
+
+    monkeypatch.setattr(writer, "LlmClient", _NoLlm)
+    english_outline = Outline(
+        title="t", subtitle="", lead="l", profile="mechanism", lang="en", sections=[_SECTION]
+    )
+    cache_dir = tmp_path / "cached" / "out" / "sections"
+    cache_dir.mkdir(parents=True)
+    (cache_dir / "s1.html").write_text(
+        '<!--videread:lang=en-->\n<p data-source-units="u0001">body</p>\n', encoding="utf-8"
+    )
+
+    cached_parts = write_sections(
+        english_outline, [], out_dir=tmp_path / "cached" / "out", lang=""
+    )
+
+    assert len(cached_parts) == 1
+    assert "body" in cached_parts[0]
+    assert '<span class="num">1</span>预热的作用' in cached_parts[0]

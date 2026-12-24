@@ -50,7 +50,7 @@ def _read_meta(path: Path) -> VideoMeta | None:
         return None
     try:
         return read_meta(path)
-    except (VidereadError, OSError, ValueError, TypeError):
+    except (VidereadError, OSError, ValueError, TypeError, AttributeError):
         return None
 
 
@@ -59,7 +59,7 @@ def _read_outline(path: Path) -> Outline | None:
         return None
     try:
         return load_outline(path)
-    except (VidereadError, OSError, ValueError, TypeError):
+    except (VidereadError, OSError, ValueError, TypeError, AttributeError):
         return None
 
 

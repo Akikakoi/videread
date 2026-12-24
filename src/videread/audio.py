@@ -9,6 +9,7 @@ from pathlib import Path
 from . import execution
 from .config import Settings, get_settings
 from .errors import AudioError
+from .fsutil import atomic_binary_dest, wav_is_complete
 
 _SILENCE_START = re.compile(r"silence_start:\s*(-?[\d.]+)")
 _SILENCE_END = re.compile(r"silence_end:\s*(-?[\d.]+)")
@@ -70,31 +71,31 @@ def probe_duration(src: Path, settings: Settings | None = None) -> float:
 
 
 def to_wav_16k_mono(src: Path, dest: Path, settings: Settings | None = None) -> None:
-    """统一输出 pcm_s16le / 16000Hz / 单声道。"""
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    result = _run(
-        [
-            ffmpeg_bin(settings),
-            "-hide_banner",
-            "-nostdin",
-            "-y",
-            "-i",
-            str(src),
-            "-vn",
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            "-c:a",
-            "pcm_s16le",
-            "-f",
-            "wav",
-            str(dest),
-        ],
-        timeout=3600,
-    )
-    if result.returncode != 0 or not dest.is_file():
-        raise AudioError(f"ffmpeg 转码失败：{src}\n{result.stderr.strip()[-2000:]}")
+    """统一输出 pcm_s16le / 16000Hz / 单声道；先写临时文件再原子替换。"""
+    with atomic_binary_dest(dest, validator=wav_is_complete) as tmp:
+        result = _run(
+            [
+                ffmpeg_bin(settings),
+                "-hide_banner",
+                "-nostdin",
+                "-y",
+                "-i",
+                str(src),
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-c:a",
+                "pcm_s16le",
+                "-f",
+                "wav",
+                str(tmp),
+            ],
+            timeout=3600,
+        )
+        if result.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
+            raise AudioError(f"ffmpeg 转码失败：{src}\n{result.stderr.strip()[-2000:]}")
 
 
 def detect_silence(
@@ -151,6 +152,10 @@ def plan_chunks(
 
     找不到合适静音点时退回硬切，保证不会产出超长段。
     """
+    if limit <= 0:
+        # 配置校验已从源头拦下非正数；这里再兜一次，避免任何调用方把
+        # 死循环带进后台任务线程（cursor 递减时 while 永远成立）。
+        raise AudioError(f"切段上限必须是正数：{limit}")
     if duration <= 0:
         raise AudioError(f"无法为时长 {duration} 规划切段")
     if duration <= limit:
@@ -179,25 +184,27 @@ def cut_segment(
     end: float,
     settings: Settings | None = None,
 ) -> None:
-    """无损切出一段音频（wav 拷贝，便于云 ASR 提交）。"""
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    result = _run(
-        [
-            ffmpeg_bin(settings),
-            "-hide_banner",
-            "-nostdin",
-            "-y",
-            "-ss",
-            f"{start:.3f}",
-            "-t",
-            f"{max(0.0, end - start):.3f}",
-            "-i",
-            str(src),
-            "-c",
-            "copy",
-            str(dest),
-        ],
-        timeout=1800,
-    )
-    if result.returncode != 0 or not dest.is_file():
-        raise AudioError(f"ffmpeg 切段失败：{src} [{start}-{end}]\n{result.stderr.strip()[-1000:]}")
+    """无损切出一段音频（wav 拷贝，便于云 ASR 提交）；先写临时文件再原子替换。"""
+    with atomic_binary_dest(dest, validator=wav_is_complete) as tmp:
+        result = _run(
+            [
+                ffmpeg_bin(settings),
+                "-hide_banner",
+                "-nostdin",
+                "-y",
+                "-ss",
+                f"{start:.3f}",
+                "-t",
+                f"{max(0.0, end - start):.3f}",
+                "-i",
+                str(src),
+                "-c",
+                "copy",
+                str(tmp),
+            ],
+            timeout=1800,
+        )
+        if result.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
+            raise AudioError(
+                f"ffmpeg 切段失败：{src} [{start}-{end}]\n{result.stderr.strip()[-1000:]}"
+            )

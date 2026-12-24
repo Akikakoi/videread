@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from typing import ClassVar
 
 import pytest
 
+from tests.conftest import MINIMAL_JPEG, MINIMAL_WAV
 from videread import download, pipeline
 from videread.config import get_settings
 from videread.errors import AsrError, AudioError, LlmError, UsageError, VidereadError
@@ -47,7 +49,7 @@ def _seed_run(out_root: Path) -> Path:
             indent=2,
         ),
     )
-    _write(run_dir / "audio.wav", "fake-wav")
+    (run_dir / "audio.wav").write_bytes(MINIMAL_WAV)
     _write(
         run_dir / "asr.raw.jsonl",
         json.dumps({"start": 0.0, "end": 12.0, "text": "我们今天讲缓存预热。"}, ensure_ascii=False)
@@ -214,7 +216,7 @@ def test_subtitle_first_falls_back_when_subtitle_is_partial(
 ):
     """字幕只覆盖一小段视频时判为不完整，回退到下载音频 + ASR。"""
     run_dir = _seed_subtitle_run(tmp_path, SRT_PARTIAL)
-    _write(run_dir / "audio.wav", "fake-wav")
+    (run_dir / "audio.wav").write_bytes(MINIMAL_WAV)
     _write(
         run_dir / "asr.raw.jsonl",
         json.dumps({"start": 0.0, "end": 12.0, "text": "ASR 文本。"}, ensure_ascii=False) + "\n",
@@ -236,7 +238,7 @@ def test_subtitle_first_can_be_disabled_by_env(tmp_path: Path, monkeypatch: pyte
     """SUBTITLE_FIRST=0 时，即使有完整字幕也照旧下载音频走 ASR。"""
     monkeypatch.setenv("SUBTITLE_FIRST", "0")
     run_dir = _seed_subtitle_run(tmp_path, SRT_FULL)
-    _write(run_dir / "audio.wav", "fake-wav")
+    (run_dir / "audio.wav").write_bytes(MINIMAL_WAV)
     _write(
         run_dir / "asr.raw.jsonl",
         json.dumps({"start": 0.0, "end": 12.0, "text": "ASR 文本。"}, ensure_ascii=False) + "\n",
@@ -301,7 +303,7 @@ def test_frames_enabled_injects_figures(tmp_path: Path, monkeypatch: pytest.Monk
 
     def _fake_extract(src: Path, dest: Path, *, at: float, settings: object = None) -> None:
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(b"\xff\xd8frame")
+        dest.write_bytes(MINIMAL_JPEG)
 
     monkeypatch.setattr(pipeline.download, "download_video_section", _fake_section)
     monkeypatch.setattr(pipeline.frames_mod, "extract_frame", _fake_extract)
@@ -337,10 +339,28 @@ def test_frames_degrade_on_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert "<figure" not in report.read_text(encoding="utf-8")
 
 
+def test_frames_degrade_on_os_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """磁盘满 / 权限不足等 OSError 也只降级，不拖垮整篇报告。"""
+    run_dir = _seed_run(tmp_path)
+
+    def _boom(*_args: object, **_kwargs: object) -> None:
+        raise OSError("磁盘满")
+
+    monkeypatch.setattr(pipeline.download, "download_video_section", _boom)
+    (run_dir / "report.html").unlink()
+
+    lines: list[str] = []
+    report = run(URL, out_root=tmp_path, frames=True, progress=lines.append)
+
+    assert report.is_file()
+    assert "降级" in "\n".join(lines)
+    assert "<figure" not in report.read_text(encoding="utf-8")
+
+
 def test_force_asr_overrides_subtitle_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """--force-asr 无视已有 ASR 缓存与字幕，真正重跑 ASR。"""
     run_dir = _seed_subtitle_run(tmp_path, SRT_FULL)
-    _write(run_dir / "audio.wav", "fake-wav")
+    (run_dir / "audio.wav").write_bytes(MINIMAL_WAV)
     _write(
         run_dir / "asr.raw.jsonl",
         json.dumps({"start": 0.0, "end": 12.0, "text": "旧 ASR 文本。"}, ensure_ascii=False) + "\n",
@@ -959,7 +979,7 @@ def test_disabling_frames_clears_old_frames_and_rerenders(tmp_path: Path):
     )
     frame = run_dir / "frames" / "s1.jpg"
     frame.parent.mkdir(parents=True, exist_ok=True)
-    frame.write_bytes(b"fake-jpg")
+    frame.write_bytes(MINIMAL_JPEG)
 
     lines: list[str] = []
     report = run(URL, out_root=tmp_path, frames=False, progress=lines.append)
@@ -976,7 +996,7 @@ def test_overwrite_clears_stale_qa_and_frames(tmp_path: Path, monkeypatch: pytes
     _write(run_dir / "frames.jsonl", '{"section": "s1", "file": "frames/s1.jpg"}\n')
     frame = run_dir / "frames" / "s1.jpg"
     frame.parent.mkdir(parents=True, exist_ok=True)
-    frame.write_bytes(b"fake-jpg")
+    frame.write_bytes(MINIMAL_JPEG)
 
     def _fake_fetch(url, settings=None, *, enforce_limit=True, subtitle_dir=None):
         return download.VideoMeta(
@@ -1021,6 +1041,93 @@ def test_fresh_dir_reparse_lands_in_new_dir(tmp_path: Path, monkeypatch: pytest.
     new_dir = tmp_path / f"{download.make_run_id(URL, BVID)}-r2"
     assert new_dir.is_dir() and (new_dir / "meta.json").is_file()
     assert (old_dir / "report.html").read_text(encoding="utf-8") == old_html
+
+
+def test_refetch_clears_old_subtitle_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """重新抓取时清掉旧字幕，不能把上一版字幕混进新 meta。"""
+    run_dir = tmp_path / download.make_run_id(URL, BVID)
+    _write(run_dir / "subtitle.zh-CN.srt", SRT_FULL)
+
+    def _fake_fetch(url, settings=None, *, enforce_limit=True, subtitle_dir=None):
+        _write(Path(subtitle_dir) / "subtitle.en.srt", "1\n00:00:00,000 --> 00:00:12,000\nhello\n")
+        return download.VideoMeta(
+            bvid=BVID, title="新抓取", uploader="某UP主", duration=12.0, url=URL
+        )
+
+    monkeypatch.setattr(download, "fetch_meta", _fake_fetch)
+    state = SimpleNamespace(out_root=tmp_path, settings=get_settings(), fresh_dir=False)
+
+    new_dir, meta = pipeline._fetch_meta_with_subtitles(state, URL)
+
+    assert new_dir == run_dir
+    assert not (run_dir / "subtitle.zh-CN.srt").exists()
+    assert (run_dir / "subtitle.en.srt").is_file()
+    assert meta.subtitles == [{"lang": "en", "path": "subtitle.en.srt"}]
+
+
+def test_local_meta_cache_invalidated_when_file_or_url_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """本地文件缓存也要校验 meta.url 与文件时间，不能照抄旧报告。"""
+    local = tmp_path / "sample.m4a"
+    local.write_bytes(b"fake")
+    uri = local.resolve().as_uri()
+    run_dir = tmp_path / download.make_run_id(uri, "local")
+    _write(
+        run_dir / "meta.json",
+        json.dumps(
+            {
+                "bvid": "local",
+                "title": "旧标题",
+                "uploader": "",
+                "duration": 12.0,
+                "url": "file:///elsewhere/old.m4a",
+                "subtitles": [],
+            },
+            ensure_ascii=False,
+        ),
+    )
+    monkeypatch.setattr(pipeline.audio_mod, "probe_duration", lambda *_a, **_k: 12.0)
+    lines: list[str] = []
+    state = pipeline._RunState(
+        url=str(local),
+        mode="standard",
+        out_root=tmp_path,
+        use_cache=True,
+        keep_audio=False,
+        force_asr=False,
+        force_report=False,
+        settings=get_settings(),
+        write_settings=get_settings(),
+        progress=lines.append,
+    )
+
+    pipeline._download_local(state, local)
+
+    assert state.meta is not None and state.meta.title == "sample"
+    assert state.meta.url == uri
+    assert any("不一致" in line for line in lines)
+
+
+def test_truncated_report_cache_is_rerendered(tmp_path: Path):
+    run_dir = _seed_run(tmp_path)
+    _write(run_dir / "report.html", "<html><body>半截")
+
+    lines: list[str] = []
+    report = run(URL, out_root=tmp_path, progress=lines.append)
+
+    assert report.read_text(encoding="utf-8").rstrip().endswith("</html>")
+    assert "半截" not in report.read_text(encoding="utf-8")
+
+
+def test_corrupt_transcript_cache_is_rebuilt(tmp_path: Path):
+    run_dir = _seed_run(tmp_path)
+    _write(run_dir / "transcript.jsonl", "{ broken\n")
+
+    run(URL, out_root=tmp_path, progress=lambda _line: None)
+
+    units = _read_units(run_dir)
+    assert units and units[0]["text"] == "我们今天讲缓存预热。"
 
 
 # ------------------------------------------------- 充电专属试看预览兜底

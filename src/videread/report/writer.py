@@ -7,11 +7,12 @@ import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from html import escape
+from html import escape, unescape
 from pathlib import Path
 
 from ..config import Settings, get_settings
 from ..errors import CancelledError, LlmError
+from ..fsutil import atomic_write_text
 from ..transcript import TranscriptUnit, units_to_markdown
 from . import prompts
 from .llm import LlmClient
@@ -26,7 +27,9 @@ _STRUCTURAL_TAG = re.compile(r"<\s*/?\s*(html|head|body)\b[^>]*>", re.IGNORECASE
 SOURCE_UNITS = re.compile(r'data-source-units\s*=\s*"([^"]*)"', re.IGNORECASE)
 _CODE_FENCE = re.compile(r"^\s*```[a-zA-Z]*\s*|\s*```\s*$")
 # 分节片段首行的语言标记：换语言重出时据此判定旧片段失效（§ 缓存与语言绑定）
-_LANG_MARK = re.compile(r"^<!--videread:lang=([a-z-]+)-->$")
+# 语言代码原样透传时可能含下划线或数字（zh_Hans / es-419）；
+# 标记写入前已按 _norm_lang 归一化，这里只负责把合法代码认回来。
+_LANG_MARK = re.compile(r"^<!--videread:lang=([a-z0-9_-]+)-->$")
 _ANY_TAG = re.compile(r"<[^>]+>")
 # 模型偶发输出的 Markdown 强调标记：模板只认 HTML，字面 `**` 会原样显示给读者
 _MD_BOLD = re.compile(r"\*\*(.+?)\*\*", re.DOTALL)
@@ -34,17 +37,22 @@ _MD_BOLD_UNDERSCORE = re.compile(r"__(.+?)__", re.DOTALL)
 _CLASS_ATTR = re.compile(r'(\s*)class\s*=\s*"([^"]*)"', re.IGNORECASE)
 # 事件属性 / javascript: 链接 / 可交互标签：模型输出可能被转写内容诱导，
 # 报告与问答都在本机 localhost 同源页面里渲染，必须在写盘前剥掉。
-_EVENT_ATTR = re.compile(
-    r"""\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)""", re.IGNORECASE
-)
-_JS_URL = re.compile(
-    r"""\s+(?:href|xlink:href|src)\s*=\s*(?:"[^"]*(?:javascript|data:text/html)[^"]*"|'[^']*(?:javascript|data:text/html)[^']*'|[^\s>]*(?:javascript|data:text/html)[^\s>]*)""",
-    re.IGNORECASE,
-)
+# 清洗必须按标签解析属性，不能只用「前导空白 + onxxx=」正则：
+# `<img src="x"onerror=...>`（引号后直接跟属性）与 `<svg/onload=...>`（斜杠分隔）
+# 在 HTML 里都是合法属性，单次正则替换还会被 `<scr<script></script>ipt>` 重组绕过。
+_EVENT_ATTR_NAME = re.compile(r"^on[a-z]+$", re.IGNORECASE)
 _DANGEROUS_TAG = re.compile(
-    r"<\s*/?\s*(?:iframe|object|embed|form|input|button|textarea|select|meta|link)\b[^>]*>",
+    r"<\s*/?\s*(?:iframe|object|embed|form|input|button|textarea|select|meta|link"
+    r"|base|foreignobject|set|animate|animatecolor|animatemotion|animatetransform)\b[^>]*>",
     re.IGNORECASE,
 )
+#: 带 src / href 的媒体标签：外部地址（含协议相对 //）删除属性，保持报告自包含
+_MEDIA_TAGS = frozenset({"img", "source", "video", "audio", "track", "image", "use", "feimage"})
+_URL_ATTRS = frozenset(
+    {"href", "xlink:href", "src", "srcset", "action", "formaction", "poster", "background", "data"}
+)
+_SAFE_DATA_IMAGE = re.compile(r"^data:image/(?:png|jpe?g|gif|webp);", re.IGNORECASE)
+_STYLE_DANGER = ("javascript:", "vbscript:", "expression(", "url(")
 # 写作规则 7「不是/并非/不在于……而是/而在于」的拆句变体实测会出现「不在…而在」，
 # 单独列出（2026-11-05 消融实验：摘除规则 7-9 后模型用该变体绕开窄匹配）
 FORBIDDEN_STYLE = re.compile(
@@ -169,6 +177,191 @@ def strip_unknown_classes(html: str, allowed: set[str]) -> tuple[str, list[str]]
     return cleaned, list(dict.fromkeys(dropped))
 
 
+def _normalized_url(value: str) -> str:
+    """属性值解码 + 去控制字符/空白后的小写形式，用于协议判定。
+
+    `java&#x09;script:`、`&#106;avascript:`、`java\\nscript:` 在浏览器里都会
+    被解码成 `javascript:`；只在原始字符串上做前缀匹配会全部漏掉。
+    """
+    decoded = unescape(value)
+    return re.sub(r"[\x00-\x20\x7f]+", "", decoded).lower()
+
+
+def _is_dangerous_url(norm: str) -> bool:
+    """规范化后的 URL 是否属于可执行脚本 / 非安全 data 协议。"""
+    if norm.startswith(("javascript:", "vbscript:")):
+        return True
+    if norm.startswith("data:"):
+        return _SAFE_DATA_IMAGE.match(norm) is None
+    return False
+
+
+def _is_external_url(norm: str) -> bool:
+    return norm.startswith(("http://", "https://", "//"))
+
+
+def _tag_end(html: str, start: int) -> int:
+    """从 `<` 起找标签结束的 `>`，跳过引号内的 `>`。"""
+    quote = ""
+    index = start + 1
+    while index < len(html):
+        char = html[index]
+        if quote:
+            if char == quote:
+                quote = ""
+        elif char in "\"'":
+            quote = char
+        elif char == ">":
+            return index
+        index += 1
+    return -1
+
+
+def _rewrite_tag(tag: str) -> tuple[str, bool, bool, bool, bool]:
+    """按属性解析单个开标签，删除事件属性 / 危险 URL / 外部媒体 / 危险 style。
+
+    返回 `(新标签, 删了事件属性, 删了危险 URL, 删了外部媒体, 删了危险 style)`。
+    属性值按 HTML 规则处理引号与无引号写法，保留未删除属性的原始格式。
+    """
+    body = tag[1:-1]
+    match = re.match(r"([A-Za-z][A-Za-z0-9:-]*)(.*)", body, re.DOTALL)
+    if match is None:
+        return tag, False, False, False, False
+    name, rest = match.group(1), match.group(2)
+    tag_name = name.lower()
+
+    attrs: list[tuple[int, int, str, str | None]] = []
+    pos = 0
+    size = len(rest)
+    while pos < size:
+        ws_start = pos
+        # `/` 在 `<svg/onload=...>` 里也是属性分隔符；但末尾的 `/` 是自闭合斜杠，留给尾部原样保留
+        while pos < size and (
+            rest[pos].isspace() or (rest[pos] == "/" and pos + 1 < size)
+        ):
+            pos += 1
+        if pos >= size:
+            break
+        if rest[pos] in "=>":
+            pos += 1
+            continue
+        name_start = pos
+        while pos < size and not rest[pos].isspace() and rest[pos] not in "=/>":
+            pos += 1
+        attr_name = rest[name_start:pos]
+        if not attr_name:
+            pos += 1
+            continue
+        probe = pos
+        while probe < size and rest[probe].isspace():
+            probe += 1
+        value: str | None = None
+        end = pos
+        if probe < size and rest[probe] == "=":
+            probe += 1
+            while probe < size and rest[probe].isspace():
+                probe += 1
+            if probe < size and rest[probe] in "\"'":
+                quote = rest[probe]
+                probe += 1
+                value_start = probe
+                while probe < size and rest[probe] != quote:
+                    probe += 1
+                value = rest[value_start:probe]
+                if probe < size:
+                    probe += 1
+            else:
+                value_start = probe
+                while probe < size and not rest[probe].isspace() and rest[probe] != ">":
+                    probe += 1
+                value = rest[value_start:probe]
+            end = probe
+            pos = probe
+        attrs.append((ws_start, end, attr_name, value))
+
+    kept: list[str] = []
+    last = 0
+    event_removed = js_removed = external_removed = style_removed = False
+    for ws_start, end, attr_name, value in attrs:
+        keep = True
+        attr = attr_name.lower()
+        if _EVENT_ATTR_NAME.match(attr):
+            keep = False
+            event_removed = True
+        elif attr == "style" and value is not None:
+            norm_style = _normalized_url(value)
+            if any(token in norm_style for token in _STYLE_DANGER):
+                keep = False
+                style_removed = True
+        elif attr in _URL_ATTRS and value is not None:
+            norm = _normalized_url(value)
+            if _is_dangerous_url(norm):
+                keep = False
+                js_removed = True
+            elif attr == "srcset":
+                if (
+                    "http:" in norm
+                    or "https:" in norm
+                    or "//" in norm
+                    or "data:" in norm
+                    or "javascript:" in norm
+                    or "vbscript:" in norm
+                ):
+                    keep = False
+                    external_removed = True
+            elif (
+                (attr in ("src", "poster", "background") and tag_name in _MEDIA_TAGS)
+                or (attr in ("href", "xlink:href") and tag_name in ("image", "use", "feimage"))
+            ) and _is_external_url(norm):
+                keep = False
+                external_removed = True
+        if keep:
+            kept.append(rest[last:end])
+            last = end
+        else:
+            # 连同属性前的空白 / 斜杠分隔符一起吞掉，避免留下悬空空格
+            kept.append(rest[last:ws_start])
+            last = end
+    kept.append(rest[last:])
+    return "<" + name + "".join(kept) + ">", event_removed, js_removed, external_removed, style_removed
+
+
+def _rewrite_attributes(html: str) -> tuple[str, bool, bool, bool, bool]:
+    """扫描 HTML 中的所有开标签并重写属性；注释 / 闭合标签原样保留。"""
+    out: list[str] = []
+    event = js = external = style = False
+    index = 0
+    size = len(html)
+    while index < size:
+        if html[index] != "<":
+            out.append(html[index])
+            index += 1
+            continue
+        if html.startswith("<!--", index):
+            end = html.find("-->", index + 4)
+            end = size if end < 0 else end + 3
+            out.append(html[index:end])
+            index = end
+            continue
+        if index + 1 >= size or not html[index + 1].isalpha():
+            # 注释 / 声明 / 闭合标签 / 文本里的裸 `<` 不重写
+            out.append(html[index])
+            index += 1
+            continue
+        end = _tag_end(html, index)
+        if end < 0:
+            out.append(html[index:])
+            break
+        new_tag, e, j, x, s = _rewrite_tag(html[index : end + 1])
+        out.append(new_tag)
+        event |= e
+        js |= j
+        external |= x
+        style |= s
+        index = end + 1
+    return "".join(out), event, js, external, style
+
+
 def sanitize_section_html(
     html: str, allowed_ids: set[str], allowed_classes: set[str] | None = None
 ) -> tuple[str, list[str]]:
@@ -187,27 +380,44 @@ def sanitize_section_html(
             violations.append(f"未定义的 class 已剔除：{','.join(dropped)}")
         cleaned = without_classes
 
-    without_blocks = _SCRIPT_OR_STYLE.sub("", cleaned)
+    # 单次替换可能被嵌套写法重组（`<scr<script></script>ipt>` → `<script>`），
+    # 每类清理都循环到稳定为止。
+    without_blocks = cleaned
+    while True:
+        next_blocks = _SCRIPT_OR_STYLE.sub("", without_blocks)
+        if next_blocks == without_blocks:
+            break
+        without_blocks = next_blocks
     if without_blocks != cleaned:
         violations.append("包含 <script> / <style>，已移除")
     cleaned = without_blocks
 
-    without_structure = _STRUCTURAL_TAG.sub("", cleaned)
+    without_structure = cleaned
+    while True:
+        next_structure = _STRUCTURAL_TAG.sub("", without_structure)
+        if next_structure == without_structure:
+            break
+        without_structure = next_structure
     if without_structure != cleaned:
         violations.append("包含 <html> / <body> / <head>，已移除")
     cleaned = without_structure
 
-    without_handlers = _EVENT_ATTR.sub("", cleaned)
-    if without_handlers != cleaned:
+    cleaned, event_removed, js_removed, external_removed, style_removed = _rewrite_attributes(cleaned)
+    if event_removed:
         violations.append("包含事件属性（on*），已移除")
-    cleaned = without_handlers
-
-    without_js = _JS_URL.sub("", cleaned)
-    if without_js != cleaned:
+    if js_removed:
         violations.append("包含 javascript: / data:text/html 链接，已移除")
-    cleaned = without_js
+    if external_removed:
+        violations.append("包含外部图片 / 媒体资源，已移除")
+    if style_removed:
+        violations.append("包含危险 style 属性，已移除")
 
-    without_tags = _DANGEROUS_TAG.sub("", cleaned)
+    without_tags = cleaned
+    while True:
+        next_tags = _DANGEROUS_TAG.sub("", without_tags)
+        if next_tags == without_tags:
+            break
+        without_tags = next_tags
     if without_tags != cleaned:
         violations.append("包含 iframe / form 等可交互标签，已移除")
     cleaned = without_tags
@@ -294,8 +504,11 @@ def existing_sections(out_dir: Path, lang: str = "zh") -> dict[str, str]:
 
 def _store_section(directory: Path, section_id: str, html: str, lang: str) -> None:
     """片段落盘：首行带语言标记，供换语言重出时判定缓存失效。"""
-    (directory / f"{section_id}.html").write_text(
-        f"<!--videread:lang={lang}-->\n{html}\n", encoding="utf-8", newline="\n"
+    atomic_write_text(
+        directory / f"{section_id}.html",
+        f"<!--videread:lang={lang}-->\n{html}\n",
+        encoding="utf-8",
+        newline="\n",
     )
 
 

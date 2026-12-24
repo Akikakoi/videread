@@ -142,6 +142,25 @@ def test_answer_question_sanitizes_and_maps_citations(tmp_path: Path):
     assert answer.usage_total == 42
 
 
+def test_answer_question_strips_xss_bypass_variants(tmp_path: Path):
+    """问答答案走同一份清洗：绕过正则的事件属性 / 重组 script 不能进 answer_html。"""
+    run_dir = write_run(tmp_path, [unit(1, 0.0, "转写正文")])
+    reply = (
+        '<div data-source-units="u0001">'
+        '<p>结论<img src="x"onerror=alert(1)></p>'
+        "<scr<script></script>ipt>alert(2)</script>"
+        "</div>"
+    )
+
+    answer = qa.answer_question(
+        run_dir, "结论是什么", settings=StubSettings(), client=StubClient(reply)
+    )
+
+    assert "onerror" not in answer.answer_html
+    assert "<script" not in answer.answer_html
+    assert "<p>结论<img src=\"x\"></p>" in answer.answer_html
+
+
 def test_answer_question_passes_question_and_model_to_llm(tmp_path: Path):
     run_dir = write_run(tmp_path, [unit(1, 0.0, "转写正文")])
     client = StubClient("<p>回答</p>")

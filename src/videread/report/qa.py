@@ -209,30 +209,39 @@ def answer_question(
     outline = _load_outline(run_dir)
 
     selected = retrieve(units, question)
+    own_client = client is None
     llm = client or LlmClient(settings)
-    # 语言策略：提问语言优先，提问语言不明确时回落报告本身的语言
-    raw = llm.complete(
-        system=prompts.qa_system(getattr(outline, "lang", "zh") or "zh"),
-        user=prompts.fill(
-            prompts.QA_USER,
-            question=question,
-            context_md=units_to_markdown(selected),
-        ),
-        model=settings.llm_model_write,
-    )
+    try:
+        # 语言策略：提问语言优先，提问语言不明确时回落报告本身的语言
+        raw = llm.complete(
+            system=prompts.qa_system(getattr(outline, "lang", "zh") or "zh"),
+            user=prompts.fill(
+                prompts.QA_USER,
+                question=question,
+                context_md=units_to_markdown(selected),
+            ),
+            model=settings.llm_model_write,
+        )
 
-    answer_html, _violations = sanitize_section_html(
-        raw, {unit.id for unit in units}, _QA_CLASSES
-    )
-    if not answer_html.strip():
-        raise LlmError("模型未返回有效回答")
+        answer_html, _violations = sanitize_section_html(
+            raw, {unit.id for unit in units}, _QA_CLASSES
+        )
+        if not answer_html.strip():
+            raise LlmError("模型未返回有效回答")
 
-    usage = getattr(llm, "usage", None)
-    return Answer(
-        answer_html=answer_html,
-        citations=_citations(answer_html, units, outline),
-        usage_total=int(getattr(usage, "total", 0) or 0),
-    )
+        usage = getattr(llm, "usage", None)
+        answer = Answer(
+            answer_html=answer_html,
+            citations=_citations(answer_html, units, outline),
+            usage_total=int(getattr(usage, "total", 0) or 0),
+        )
+    finally:
+        # 问答接口每次请求新建客户端；调用方自己传入的客户端由调用方负责
+        if own_client:
+            close = getattr(llm, "close", None)
+            if callable(close):
+                close()
+    return answer
 
 
 # ------------------------------------------------------------------ 历史

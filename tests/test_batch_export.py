@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.conftest import MINIMAL_JPEG
 from videread.web import batch_export
 from videread.web.app import create_app
 
@@ -48,7 +49,7 @@ def make_run(
     if framed:
         frames = run_dir / "frames"
         frames.mkdir()
-        (frames / "s1.jpg").write_bytes(b"\xff\xd8\xff fake")
+        (frames / "s1.jpg").write_bytes(MINIMAL_JPEG)
     return run_dir
 
 

@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.conftest import MINIMAL_JPEG
 from videread import download, failures, transcript
 from videread.errors import DownloadError, UsageError
 from videread.report import qa
@@ -197,6 +198,33 @@ def test_list_runs_skips_malformed_meta(tmp_path: Path):
     assert runs[0]["sections"] == 1
     assert runs[0]["profile"] == "mechanism"
     assert runs[0]["report_url"] == f"/report/{RUN_ID}"
+
+
+def test_list_runs_skips_structurally_broken_meta_and_outline(tmp_path: Path):
+    """JSON 合法但结构损坏的 meta / outline 不应让整份报告库列表 500。"""
+    make_run(tmp_path, RUN_ID)
+
+    broken_meta = tmp_path / BAD_RUN_ID
+    broken_meta.mkdir()
+    (broken_meta / "meta.json").write_text("[]", encoding="utf-8")
+
+    broken_outline = tmp_path / OTHER_RUN_ID
+    make_run(tmp_path, OTHER_RUN_ID)
+    (broken_outline / "outline.json").write_text(
+        json.dumps({"title": "t", "sections": ["坏条目"]}), encoding="utf-8"
+    )
+
+    runs = library.list_runs(tmp_path)
+    by_id = {item["run_id"]: item for item in runs}
+
+    assert BAD_RUN_ID not in by_id
+    assert by_id[RUN_ID]["sections"] == 1
+    # outline 损坏只让该条目的章节信息降级，不影响它和其它报告出现在列表里
+    assert by_id[OTHER_RUN_ID]["sections"] == 0
+    assert by_id[OTHER_RUN_ID]["profile"] == ""
+    detail = library.run_detail(tmp_path, OTHER_RUN_ID)
+    assert detail is not None
+    assert detail["sections_detail"] == []
 
 
 def test_list_runs_missing_root_returns_empty(tmp_path: Path):
@@ -1267,16 +1295,16 @@ def test_markdown_endpoint_blocked_for_framed_runs(tmp_path: Path):
     make_run(tmp_path, RUN_ID)
     frames = tmp_path / RUN_ID / "frames"
     frames.mkdir()
-    (frames / "s1.jpg").write_bytes(b"\xff\xd8\xff fake")
+    (frames / "s1.jpg").write_bytes(MINIMAL_JPEG)
 
-    client = TestClient(create_app(tmp_path))
-    blocked = client.get(f"/api/runs/{RUN_ID}/markdown")
-    assert blocked.status_code == 409
-    assert "PDF / PNG" in blocked.json()["detail"]
+    with TestClient(create_app(tmp_path)) as client:
+        blocked = client.get(f"/api/runs/{RUN_ID}/markdown")
+        assert blocked.status_code == 409
+        assert "PDF / PNG" in blocked.json()["detail"]
 
-    (frames / "s1.jpg").unlink()  # 截图产物清空即视为纯文本，照常导出
-    ok = client.get(f"/api/runs/{RUN_ID}/markdown")
-    assert ok.status_code == 200
+        (frames / "s1.jpg").unlink()  # 截图产物清空即视为纯文本，照常导出
+        ok = client.get(f"/api/runs/{RUN_ID}/markdown")
+        assert ok.status_code == 200
 
 
 def test_probe_reports_existing_run(tmp_path: Path):

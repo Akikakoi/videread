@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -169,12 +170,12 @@ def test_web_png_endpoint_prefers_reader_url(tmp_path: Path, monkeypatch: pytest
 
     monkeypatch.setattr("videread.web.app.png_mod.export_reader_png", _fake_reader)
 
-    client = TestClient(create_app(tmp_path, self_base="http://127.0.0.1:8765"))
-    response = client.get(f"/api/runs/{RUN_ID}/png")
+    with TestClient(create_app(tmp_path, self_base="http://127.0.0.1:8765")) as client:
+        response = client.get(f"/api/runs/{RUN_ID}/png")
 
-    assert response.status_code == 200
-    assert response.content.startswith(b"\x89PNG")
-    assert seen["url"] == f"http://127.0.0.1:8765/read/{RUN_ID}?png=1"
+        assert response.status_code == 200
+        assert response.content.startswith(b"\x89PNG")
+        assert seen["url"] == f"http://127.0.0.1:8765/read/{RUN_ID}?png=1"
 
 
 def test_web_png_endpoint_falls_back_without_self_base(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -189,9 +190,9 @@ def test_web_png_endpoint_falls_back_without_self_base(tmp_path: Path, monkeypat
 
     monkeypatch.setattr("videread.web.app.png_mod.export_png", _fake_export)
 
-    client = TestClient(create_app(tmp_path))
-    response = client.get(f"/api/runs/{RUN_ID}/png")
-    assert response.status_code == 200
+    with TestClient(create_app(tmp_path)) as client:
+        response = client.get(f"/api/runs/{RUN_ID}/png")
+        assert response.status_code == 200
 
 
 # ---------------------------------------------------------------- Web 端点
@@ -208,13 +209,13 @@ def test_web_png_endpoint_uses_cached_export(tmp_path: Path, monkeypatch: pytest
 
     monkeypatch.setattr("videread.web.app.png_mod.export_png", _fake_export)
 
-    client = TestClient(create_app(tmp_path))
-    response = client.get(f"/api/runs/{RUN_ID}/png")
+    with TestClient(create_app(tmp_path)) as client:
+        response = client.get(f"/api/runs/{RUN_ID}/png")
 
-    assert response.status_code == 200
-    assert response.headers["content-type"] == "image/png"
-    assert "attachment" in response.headers["content-disposition"]
-    assert response.content.startswith(b"\x89PNG")
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "image/png"
+        assert "attachment" in response.headers["content-disposition"]
+        assert response.content.startswith(b"\x89PNG")
 
 
 def test_web_png_endpoint_maps_failure_to_400(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -227,19 +228,19 @@ def test_web_png_endpoint_maps_failure_to_400(tmp_path: Path, monkeypatch: pytes
 
     monkeypatch.setattr("videread.web.app.png_mod.export_png", _boom)
 
-    client = TestClient(create_app(tmp_path))
-    response = client.get(f"/api/runs/{RUN_ID}/png")
-    assert response.status_code == 400
-    assert "长图" in response.json()["detail"]
+    with TestClient(create_app(tmp_path)) as client:
+        response = client.get(f"/api/runs/{RUN_ID}/png")
+        assert response.status_code == 400
+        assert "长图" in response.json()["detail"]
 
 
 def test_web_png_endpoint_404_without_report(tmp_path: Path):
     from tests.test_web import RUN_ID, make_run
 
     make_run(tmp_path, RUN_ID, report=False)
-    client = TestClient(create_app(tmp_path))
-    response = client.get(f"/api/runs/{RUN_ID}/png")
-    assert response.status_code == 404
+    with TestClient(create_app(tmp_path)) as client:
+        response = client.get(f"/api/runs/{RUN_ID}/png")
+        assert response.status_code == 404
 
 
 # ---------------------------------------------------------------- 流水线接线
@@ -309,3 +310,28 @@ def test_pipeline_export_png_and_md_wires_after_render(tmp_path: Path, monkeypat
     assert (run_dir / "report.md").is_file()
     assert "已导出长图" in "\n".join(lines)
     assert "已导出 Markdown" in "\n".join(lines)
+
+
+def test_export_png_failure_keeps_existing_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """截图失败时旧 PNG 不能被半截产物覆盖。"""
+    html = _make_html(tmp_path)
+    out = tmp_path / "report.png"
+    out.write_bytes(_PNG_BYTES)
+    old = out.read_bytes()
+    stat = html.stat()
+    os.utime(html, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10_000_000_000))
+
+    def _run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        if "--dump-dom" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "<title>VRH:2400</title>", "")
+        for arg in cmd:
+            if arg.startswith("--screenshot="):
+                Path(arg.split("=", 1)[1]).write_bytes(b"not a png at all........")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(png_mod.execution, "run_command", _run)
+    with pytest.raises(PngError, match="有效"):
+        png_mod.export_png(html, out, _settings())
+
+    assert out.read_bytes() == old
+    assert not list(tmp_path.glob("*.tmp.png"))

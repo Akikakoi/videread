@@ -18,6 +18,7 @@ from videread.render import (
     check_self_contained,
     context,
     render_report,
+    report_is_complete,
     sourcemap_script,
     template_classes,
     template_for,
@@ -52,6 +53,20 @@ def test_render_replaces_all_seven_placeholders(tmp_path: Path, mode: str):
     assert "{{" not in html
     for value in ("主标题", "副标题", "导语一段话。", "<p>来源与处理说明</p>"):
         assert value in html
+
+
+def test_render_allows_placeholder_like_text_in_body(tmp_path: Path):
+    """正文里出现 `{{TITLE}}` 这类文本是内容，不是模板残留。"""
+    out = tmp_path / "out.html"
+    ctx = _ctx(BODY="<p>模板示例 {{TITLE}} 与 {{UNKNOWN_KEY}}</p>")
+    render_report(template=template_for("standard"), ctx=ctx, out=out)
+    assert "{{TITLE}}" in out.read_text(encoding="utf-8")
+
+
+def test_report_is_complete_detects_truncated_html():
+    assert report_is_complete("<html><body>报告</body></html>")
+    assert not report_is_complete("<html><body>半截")
+    assert not report_is_complete("")
 
 
 def test_render_raises_on_missing_required_placeholder(tmp_path: Path):
@@ -105,6 +120,12 @@ def test_check_self_contained_flags_external_resources():
     )
     assert any("字体" in item for item in fonts)
     assert check_self_contained('<p style="background:url(https://cdn/a.png)"></p>')
+
+
+def test_check_self_contained_flags_protocol_relative_resources():
+    assert check_self_contained('<img src="//cdn.example/a.png">')
+    assert check_self_contained('@import url("//cdn.example/a.css");')
+    assert check_self_contained('<p style="background:url(//cdn.example/a.png)"></p>')
 
 
 def test_check_self_contained_allows_visible_video_link():
@@ -246,3 +267,74 @@ def test_context_escapes_outline_text_fields():
     assert "<script>" not in ctx["TITLE"] and "&lt;script&gt;" in ctx["TITLE"]
     assert "<b>" not in ctx["SUBTITLE"] and "&lt;b&gt;" in ctx["SUBTITLE"]
     assert "<img" not in ctx["LEAD"] and "&lt;img" in ctx["LEAD"]
+
+
+def test_context_escapes_meta_fields_and_neutralizes_unsafe_url():
+    """平台元信息同样不可信：标题 / UP 主 / URL 注入 HTML 时必须转义或降级。"""
+    meta = VideoMeta(
+        bvid="local",
+        title='<img src=x onerror="alert(1)">',
+        uploader="<script>alert(2)</script>",
+        duration=10.0,
+        url="javascript:alert(3)",
+        description="<script>alert(4)</script>",
+    )
+    outline = Outline(title="标题", subtitle="", lead="导语", profile="argument", sections=[])
+    units = [_unit(1, 0.0)]
+
+    ctx = context(
+        meta,
+        outline,
+        ['<div data-source-units="u0001"><p>正文</p></div>'],
+        units,
+        get_settings(),
+        mode="standard",
+        subtitle_first=False,
+    )
+
+    assert "<img" not in ctx["ATTRIBUTION"] and "&lt;img" in ctx["ATTRIBUTION"]
+    assert "<script>" not in ctx["ATTRIBUTION"] and "&lt;script&gt;" in ctx["ATTRIBUTION"]
+    assert 'href="javascript:' not in ctx["ATTRIBUTION"]
+    assert "javascript:alert(3)" in ctx["ATTRIBUTION"], "降级为纯文本展示，不生成可点击链接"
+    assert "<script>" not in ctx["VIDEO_DESCRIPTION"] and "&lt;script&gt;" in ctx["VIDEO_DESCRIPTION"]
+    assert "<script>alert" not in ctx["SOURCES"]
+    assert 'href="javascript:' not in ctx["SOURCES"]
+
+
+def test_video_link_allows_https_and_file_urls():
+    meta = VideoMeta(
+        bvid="local",
+        title="标题",
+        uploader="",
+        duration=10.0,
+        url="file:///tmp/demo.m4a",
+    )
+    outline = Outline(title="标题", subtitle="", lead="导语", profile="argument", sections=[])
+    ctx = context(
+        meta,
+        outline,
+        [],
+        [],
+        get_settings(),
+        mode="standard",
+        subtitle_first=False,
+    )
+    assert 'href="file:///tmp/demo.m4a"' in ctx["ATTRIBUTION"]
+
+    meta_https = VideoMeta(
+        bvid="BV1xx411c7mD",
+        title="标题",
+        uploader="UP",
+        duration=10.0,
+        url="https://www.bilibili.com/video/BV1xx411c7mD",
+    )
+    ctx_https = context(
+        meta_https,
+        outline,
+        [],
+        [],
+        get_settings(),
+        mode="standard",
+        subtitle_first=False,
+    )
+    assert 'href="https://www.bilibili.com/video/BV1xx411c7mD"' in ctx_https["ATTRIBUTION"]

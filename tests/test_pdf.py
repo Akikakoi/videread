@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -150,14 +151,14 @@ def test_web_pdf_endpoint_uses_cached_export(tmp_path: Path, monkeypatch: pytest
 
     monkeypatch.setattr("videread.web.app.pdf_mod.export_pdf", _fake_export)
 
-    client = TestClient(create_app(tmp_path))
-    response = client.get(f"/api/runs/{RUN_ID}/pdf")
+    with TestClient(create_app(tmp_path)) as client:
+        response = client.get(f"/api/runs/{RUN_ID}/pdf")
 
-    assert response.status_code == 200
-    assert response.headers["content-type"] == "application/pdf"
-    assert "attachment" in response.headers["content-disposition"]
-    assert response.content.startswith(b"%PDF-1.4")
-    assert len(generated) == 1
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "application/pdf"
+        assert "attachment" in response.headers["content-disposition"]
+        assert response.content.startswith(b"%PDF-1.4")
+        assert len(generated) == 1
 
 
 def test_web_pdf_endpoint_maps_failure_to_400(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -173,19 +174,19 @@ def test_web_pdf_endpoint_maps_failure_to_400(tmp_path: Path, monkeypatch: pytes
 
     monkeypatch.setattr("videread.web.app.pdf_mod.export_pdf", _boom)
 
-    client = TestClient(create_app(tmp_path))
-    response = client.get(f"/api/runs/{RUN_ID}/pdf")
-    assert response.status_code == 400
-    assert "PDF_BROWSER_BIN" in response.json()["detail"]
+    with TestClient(create_app(tmp_path)) as client:
+        response = client.get(f"/api/runs/{RUN_ID}/pdf")
+        assert response.status_code == 400
+        assert "PDF_BROWSER_BIN" in response.json()["detail"]
 
 
 def test_web_pdf_endpoint_404_without_report(tmp_path: Path):
     from tests.test_web import RUN_ID, make_run
 
     make_run(tmp_path, RUN_ID, report=False)
-    client = TestClient(create_app(tmp_path))
-    response = client.get(f"/api/runs/{RUN_ID}/pdf")
-    assert response.status_code == 404
+    with TestClient(create_app(tmp_path)) as client:
+        response = client.get(f"/api/runs/{RUN_ID}/pdf")
+        assert response.status_code == 404
 
 
 # ---------------------------------------------------------------- 流水线接线
@@ -258,3 +259,27 @@ def test_pipeline_export_pdf_wires_after_render(tmp_path: Path, monkeypatch: pyt
     assert exported and exported[0] == run_dir / "report.pdf"
     assert (run_dir / "report.pdf").is_file()
     assert "已导出 PDF" in "\n".join(lines)
+
+
+def test_export_pdf_failure_keeps_existing_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """导出失败时旧 PDF 不能被半截产物覆盖，缓存仍可追溯。"""
+    html = tmp_path / "report.html"
+    html.write_text("<html><body>报告</body></html>", encoding="utf-8")
+    out = tmp_path / "report.pdf"
+    out.write_bytes(b"%PDF-1.4 old" + b"x" * 64)
+    old = out.read_bytes()
+    stat = html.stat()
+    os.utime(html, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10_000_000_000))
+
+    def _run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        for arg in cmd:
+            if arg.startswith("--print-to-pdf="):
+                Path(arg.split("=", 1)[1]).write_bytes(b"not a pdf at all........")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(pdf_mod.execution, "run_command", _run)
+    with pytest.raises(PdfError, match="有效"):
+        pdf_mod.export_pdf(html, out, _settings())
+
+    assert out.read_bytes() == old
+    assert not list(tmp_path.glob("*.tmp.pdf"))

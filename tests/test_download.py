@@ -70,6 +70,28 @@ def _settings() -> Settings:
     return download.get_settings()
 
 
+def test_read_meta_rejects_non_object_and_filters_bad_subtitles(tmp_path: Path):
+    with pytest.raises(ValueError, match="顶层必须是对象"):
+        download.VideoMeta.from_dict([])  # type: ignore[arg-type]
+
+    bad = tmp_path / "meta.json"
+    bad.write_text("[]", encoding="utf-8")
+    with pytest.raises(DownloadError, match=r"不是合法 meta\.json"):
+        download.read_meta(bad)
+
+    meta = download.VideoMeta.from_dict(
+        {
+            "title": "T",
+            "url": URL,
+            "subtitles": [
+                "坏条目",
+                {"lang": "zh-CN", "path": "subtitle.zh-CN.srt"},
+            ],
+        }
+    )
+    assert meta.subtitles == [{"lang": "zh-CN", "path": "subtitle.zh-CN.srt"}]
+
+
 @pytest.mark.parametrize(
     "url",
     [
@@ -658,3 +680,27 @@ def test_subtitle_span_ok_rejects_mismatched_subtitle():
     # 时长未知时不误杀
     assert download._subtitle_span_ok(body, 0.0) is True
     assert download._subtitle_span_ok([], 34.0) is True
+
+
+def test_pick_subtitle_rejects_path_outside_run_dir(tmp_path: Path):
+    """meta.json 里的相对路径不能越过 run 目录读任意文件。"""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    secret = tmp_path / "secret.srt"
+    secret.write_text("1\n00:00:00,000 --> 00:00:01,000\nx\n", encoding="utf-8")
+
+    assert download.pick_subtitle(
+        [{"lang": "zh-CN", "path": "../secret.srt"}], run_dir
+    ) is None
+    assert download.pick_subtitle(
+        ["坏条目", {"lang": "en", "path": "subtitle.en.srt"}], run_dir
+    ) is None
+
+
+def test_subtitle_lang_and_host_validation():
+    assert download._safe_subtitle_lang("zh-CN") == "zh-CN"
+    assert download._safe_subtitle_lang("ai-zh") == "ai-zh"
+    assert download._safe_subtitle_lang("../../evil") == ""
+    assert download._is_bili_host("aisubtitle.hdslb.com")
+    assert download._is_bili_host("www.bilibili.com")
+    assert not download._is_bili_host("evil.example")

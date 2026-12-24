@@ -62,6 +62,13 @@ class OpenAiWhisperAsr(ChunkedAsr):
             )
         return self._client
 
+    def close(self) -> None:
+        if self._client is not None:
+            close = getattr(self._client, "close", None)
+            if callable(close):
+                close()
+            self._client = None
+
     # 每段结果立即落盘：长音频部分段失败后，重跑只补失败段，不重复计费
     def _transcribe_chunk(
         self, audio: Path, index: int, start: float, end: float

@@ -20,9 +20,26 @@ import httpx
 from . import execution
 from .config import MAX_VIDEO_DURATION_SEC, Settings, get_settings
 from .errors import DownloadError
+from .fsutil import atomic_write_text
 from .transcript import format_time
 
 _BVID_RE = re.compile(r"(BV[0-9A-Za-z]{10})")
+# B 站字幕 / 封面 CDN 的域名白名单：接口返回值不能把服务端请求带去别处
+_BILI_HOSTS = ("bilibili.com", "hdslb.com")
+_LANG_CODE_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _is_bili_host(host: str) -> bool:
+    host = (host or "").strip().lower()
+    return any(host == name or host.endswith("." + name) for name in _BILI_HOSTS)
+
+
+def _safe_subtitle_lang(value: object) -> str:
+    """字幕语言码直接拼进文件名；只接受 B 站实际使用的字母数字/连字符写法。"""
+    lang = str(value or "").strip()
+    return lang if _LANG_CODE_RE.fullmatch(lang) else ""
+
+
 # 只影响分享来源、不影响内容的追踪参数
 _TRACKING_PARAMS = {
     "vd_source",
@@ -126,6 +143,14 @@ class VideoMeta:
 
     @classmethod
     def from_dict(cls, data: dict) -> VideoMeta:
+        if not isinstance(data, dict):
+            raise ValueError(f"meta.json 顶层必须是对象，实际为 {type(data).__name__}")
+        raw_subtitles = data.get("subtitles")
+        subtitles = (
+            [item for item in raw_subtitles if isinstance(item, dict)]
+            if isinstance(raw_subtitles, list)
+            else []
+        )
         return cls(
             bvid=str(data.get("bvid", "")),
             title=str(data.get("title", "")),
@@ -134,7 +159,7 @@ class VideoMeta:
             url=str(data.get("url", "")),
             description=str(data.get("description", "") or ""),
             uploader_id=str(data.get("uploader_id", "") or ""),
-            subtitles=list(data.get("subtitles") or []),
+            subtitles=subtitles,
         )
 
 
@@ -224,8 +249,8 @@ def make_run_id(url: str, bvid: str) -> str:
 
 
 def write_meta(meta: VideoMeta, path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
+    atomic_write_text(
+        path,
         json.dumps(meta.to_dict(), ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
         newline="\n",
@@ -530,9 +555,7 @@ def fetch_cover(bvid: str, settings: Settings | None = None) -> tuple[bytes, str
         pic = "https:" + pic
     elif pic.startswith("http://"):
         pic = "https://" + pic[len("http://") :]
-    host = (urlsplit(pic).hostname or "").lower()
-    if not (host == "bilibili.com" or host.endswith(".bilibili.com")
-            or host == "hdslb.com" or host.endswith(".hdslb.com")):
+    if not _is_bili_host(urlsplit(pic).hostname or ""):
         return None
     # 目录缩略图只要 320×180：部分封面原图是 3MB 以上的 PNG，直下既慢又占盘。
     # B 站 CDN 的路径参数能直接回一张 WebP 小图（已有加工参数的地址不再追加）。
@@ -732,7 +755,8 @@ def _wbi_sign(params: dict, mixin_key: str) -> dict:
         key: "".join(c for c in str(value) if c not in "!'()*")
         for key, value in sorted({**params, "wts": int(time.time())}.items())
     }
-    w_rid = hashlib.md5((urlencode(filtered) + mixin_key).encode()).hexdigest()
+    # w_rid 是 B 站 wbi 协议要求的 md5 签名，不用于安全用途
+    w_rid = hashlib.md5((urlencode(filtered) + mixin_key).encode(), usedforsecurity=False).hexdigest()
     return {**filtered, "w_rid": w_rid}
 
 
@@ -807,11 +831,18 @@ def _api_subtitles(url: str, dest_dir: Path, settings: Settings) -> list[dict]:
                 if not isinstance(item, dict):
                     continue
                 lan, sub_url = str(item.get("lan") or ""), str(item.get("subtitle_url") or "")
+                lan = _safe_subtitle_lang(lan)
                 if not lan or not sub_url:
                     continue
                 if sub_url.startswith("//"):
                     sub_url = "https:" + sub_url
-                body = client.get(sub_url).json().get("body") or []
+                parts = urlsplit(sub_url)
+                if parts.scheme not in ("http", "https") or not _is_bili_host(parts.hostname or ""):
+                    continue
+                payload = client.get(sub_url).json()
+                if not isinstance(payload, dict):
+                    continue
+                body = payload.get("body") or []
                 srt = _subtitle_json_to_srt(body)
                 if not srt.strip():
                     continue
@@ -1050,9 +1081,10 @@ def subtitle_login_hint(settings: Settings) -> str | None:
 def pick_subtitle(subtitles: list[dict], run_dir: Path) -> Path | None:
     """按语言优先级挑出首个真实存在的字幕文件；没有可用字幕时返回 None。
 
-    meta.json 里记录的字幕可能在后续运行中被删除，因此这里必须落到 is_file 校验。
+    `meta.json` 属于本地产物，路径不能被写成 `../` 指到 run 目录之外。
     """
-    if not subtitles:
+    items = [item for item in subtitles if isinstance(item, dict)]
+    if not items:
         return None
 
     def rank(item: dict) -> tuple[int, str]:
@@ -1064,8 +1096,17 @@ def pick_subtitle(subtitles: list[dict], run_dir: Path) -> Path | None:
         )
         return order, lang
 
-    for item in sorted(subtitles, key=rank):
-        path = run_dir / str(item.get("path", ""))
+    root = run_dir.resolve()
+    for item in sorted(items, key=rank):
+        raw = str(item.get("path", ""))
+        if not raw:
+            continue
+        try:
+            path = (run_dir / raw).resolve()
+        except (OSError, ValueError):
+            continue
+        if path.parent != root:
+            continue
         if path.is_file() and path.stat().st_size > 0:
             return path
     return None

@@ -64,7 +64,7 @@ def main(argv: list[str] | None = None) -> int:
     # host 即便配成 0.0.0.0，本机回环也总是可达
     # 绑 0.0.0.0 / :: 是用户明确对外暴露，不启用 Host 白名单；其余情况
     # 只接受本机名 + 配置的监听地址，阻断 DNS rebinding 调用无鉴权接口。
-    bind_all = args.host in {"0.0.0.0", "::", ""}
+    bind_all = args.host in {"0.0.0.0", "::", ""}  # nosec B104
     allowed_hosts = (
         None
         if bind_all

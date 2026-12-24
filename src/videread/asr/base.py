@@ -12,6 +12,7 @@ from typing import Protocol, runtime_checkable
 from ..audio import cut_segment, detect_silence, plan_chunks, probe_duration
 from ..config import ASR_SEGMENT_SECONDS, Settings
 from ..errors import AsrError, CancelledError
+from ..fsutil import atomic_write_text
 
 
 @dataclass(frozen=True)
@@ -45,20 +46,19 @@ def sort_segments(segments: list[AsrSegment]) -> list[AsrSegment]:
 
 def write_raw_jsonl(segments: list[AsrSegment], path: Path) -> None:
     """结果立即落盘，避免重试导致重复付费（§6.5）。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="\n") as fh:
-        for segment in segments:
-            fh.write(
-                json.dumps(
-                    {
-                        "start": round(segment.start, 2),
-                        "end": round(segment.end, 2),
-                        "text": segment.text,
-                    },
-                    ensure_ascii=False,
-                )
-            )
-            fh.write("\n")
+    lines = [
+        json.dumps(
+            {"start": round(segment.start, 2), "end": round(segment.end, 2), "text": segment.text},
+            ensure_ascii=False,
+        )
+        for segment in segments
+    ]
+    atomic_write_text(
+        path,
+        "".join(line + "\n" for line in lines),
+        encoding="utf-8",
+        newline="\n",
+    )
 
 
 def load_raw_jsonl(path: Path) -> list[AsrSegment]:
