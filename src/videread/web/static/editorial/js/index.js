@@ -7,17 +7,18 @@ const STRUCTURE_ZH = {mechanism:"机理拆解",procedure:"步骤流程",evidence
 const structureZh = p => STRUCTURE_ZH[p] || (p ? p : "—");
 let OFFLINE = false;
 
+let indexToastH = null, indexToastOutH = null;
 function toast(msg){
   const t = $("#toast");
   t.textContent = msg;
-  clearTimeout(toast._h);
-  clearTimeout(toast._out);
+  clearTimeout(indexToastH);
+  clearTimeout(indexToastOutH);
   t.classList.remove("out");
   t.style.display = "block";
   void t.offsetWidth; /* 强制重排，保证连续触发时入场动画重播 */
-  toast._h = setTimeout(() => {
+  indexToastH = setTimeout(() => {
     t.classList.add("out"); /* 上浮 + 淡出退场 */
-    toast._out = setTimeout(() => {
+    indexToastOutH = setTimeout(() => {
       t.style.display = "none";
       t.classList.remove("out");
     }, 280);
@@ -46,7 +47,7 @@ function askConfirm(kind, subject, reportUrl){
   $("#dlg-body").textContent = copy.body;
   $("#dlg-confirm").textContent = copy.confirm || "确认删除";
   $("#dlg-cancel").textContent = copy.cancelBtn || "先留着";
-  const view = $("#dlg-view");
+  const view = /** @type {HTMLAnchorElement} */ ($("#dlg-view"));
   if(reportUrl){
     view.href = reportUrl;
     view.style.display = "";
@@ -80,7 +81,7 @@ $("#dlg-view").addEventListener("click", () => {
 let veilPressed = false;
 $("#veil").addEventListener("mousedown", e => { veilPressed = (e.target === e.currentTarget); });
 $("#veil").addEventListener("click", e => {
-  if(e.target.id === "veil" && veilPressed) closeDlg(false);
+  if(/** @type {HTMLElement} */ (e.target).id === "veil" && veilPressed) closeDlg(false);
   veilPressed = false;
 });
 addEventListener("keydown", e => { if(e.key === "Escape") closeDlg(false); });
@@ -89,8 +90,9 @@ async function jfetch(path, opts){
   try{
     const r = await fetch(API + path, opts);
     if(!r.ok){
-      let detail = r.status;
-      try{ const j = await r.json(); if(j && j.detail) detail = j.detail; }catch(e){}
+      let detail = String(r.status);
+      try{ const j = await r.json(); if(j && j.detail) detail = String(j.detail); }catch(e){}
+      /** @type {Error & {status?: number}} */
       const err = new Error(detail);
       err.status = r.status;
       throw err;
@@ -291,7 +293,7 @@ async function openFeature(runId){
   if(readBtn) readBtn.addEventListener("click", () => openReaderPage(runId));
   const resumeBtn = $("#btn-resume");
   if(resumeBtn) resumeBtn.addEventListener("click", () => resumeRun(resumeBtn.dataset.url, resumeBtn.dataset.mode));
-  document.querySelectorAll("#feature-body .chapters li[data-sec]").forEach(li => {
+  $$("#feature-body .chapters li[data-sec]").forEach(li => {
     li.addEventListener("click", () => {
       if(d.has_report) openReaderPage(runId, parseInt(li.dataset.sec, 10));
       else toast("这一期还没有生成报告，点「继续解析」继续");
@@ -300,7 +302,7 @@ async function openFeature(runId){
   const askBtn = $("#btn-ask");
   /* 事件委托：ask() 只重绘 #letters-list 内部，容器上的监听不会失效 */
   $("#letters-list").addEventListener("click", e => {
-    const btn = e.target.closest(".l-del");
+    const btn = targetClosest(e, ".l-del");
     if(btn) deleteLetter(runId, btn);
   });
   askBtn.addEventListener("click", () => ask(runId, askBtn));
@@ -340,7 +342,7 @@ function formSource(url){
 function resumeRun(url, runMode){
   const source = formSource(url);
   if(!source){ toast("这一期没有可用的来源地址，请重新粘贴视频链接或本地文件路径"); return; }
-  $("#url").value = source;
+  $input("#url").value = source;
   if(runMode){
     setReadMode(runMode);
   }
@@ -404,7 +406,7 @@ async function deleteLetter(runId, btn){
     const list = $("#letters-list");
     if(list && !list.querySelector(".letter")) list.innerHTML = LETTERS_EMPTY;
     /* 服务端已重排下标；剩下的来信按 DOM 顺序回填，避免下一次删错条目 */
-    else if(list) list.querySelectorAll(".l-del").forEach((b, i) => { b.dataset.letter = i; });
+    else if(list) $$(".l-del", list).forEach((b, i) => { b.dataset.letter = String(i); });
     toast("已撕掉这封来信");
   }catch(err){
     btn.disabled = false;
@@ -428,7 +430,7 @@ async function toggleFav(runId, btn){
 
 let asking = false;
 async function ask(runId, btn){
-  const input = $("#ask-input");
+  const input = $input("#ask-input");
   const q = (input.value || "").trim();
   if(!q || asking) return;
   asking = true; btn.disabled = true; btn.textContent = "回信中…";
@@ -487,9 +489,9 @@ function syncBatchNote(){
 }
 function syncPicks(){
   pruneFramed();
-  document.querySelectorAll("#toc-list .pick").forEach(b => {
+  $$("#toc-list .pick").forEach(b => {
     const blocked = batchFormat === "md" && b.dataset.frames === "1";
-    b.disabled = blocked;
+    /** @type {HTMLButtonElement} */ (b).disabled = blocked;
     b.title = blocked ? "带视频截图的报告不支持 Markdown 导出，请改用 PDF" : "选中这一期";
     const on = picked.has(b.dataset.pickRun);
     b.classList.toggle("on", on);
@@ -498,7 +500,7 @@ function syncPicks(){
     if(li) li.classList.toggle("picked", on);
   });
   $("#batch-count").innerHTML = "已选 <b>" + picked.size + "</b> 期";
-  $("#batch-run").disabled = picked.size === 0;
+  $button("#batch-run").disabled = picked.size === 0;
   syncBatchNote();
 }
 function setBatchMode(on){
@@ -530,7 +532,7 @@ function setBatchFormat(fmt, label){
   const btn = $("#batch-fmt-btn");
   btn.dataset.fmt = fmt;
   btn.textContent = "格式 · " + (label || fmt);
-  $("#batch-format").querySelectorAll(".fmt-item").forEach(x => {
+  $$(".fmt-item", $("#batch-format")).forEach(x => {
     const on = x.dataset.fmt === fmt;
     x.classList.toggle("on", on);
     x.setAttribute("aria-selected", on ? "true" : "false");
@@ -549,7 +551,7 @@ function zipStamp(){
 async function batchExport(){
   if(OFFLINE){ toast("离线演示模式，暂不支持批量导出"); return; }
   if(!picked.size){ toast("先勾选要导出的期数"); return; }
-  const btn = $("#batch-run");
+  const btn = $button("#batch-run");
   const ids = [...picked];
   btn.disabled = true;
   btn.textContent = batchFormat === "pdf" ? "正在打印…"
@@ -562,8 +564,8 @@ async function batchExport(){
       body: JSON.stringify({run_ids: ids, format: batchFormat})
     });
     if(!r.ok){
-      let detail = r.status;
-      try{ const j = await r.json(); if(j && j.detail) detail = j.detail; }catch(e){}
+      let detail = String(r.status);
+      try{ const j = await r.json(); if(j && j.detail) detail = String(j.detail); }catch(e){}
       throw new Error(detail);
     }
     const blob = await r.blob();
@@ -588,7 +590,7 @@ async function batchExport(){
 
 $("#batch-toggle").addEventListener("click", () => setBatchMode(!batchMode));
 $("#batch-all").addEventListener("click", () => {
-  document.querySelectorAll("#toc-list .pick:not(:disabled)").forEach(b => picked.add(b.dataset.pickRun));
+  $$("#toc-list .pick:not(:disabled)").forEach(b => picked.add(b.dataset.pickRun));
   syncPicks();
 });
 $("#batch-clear").addEventListener("click", () => { picked.clear(); syncPicks(); });
@@ -599,7 +601,7 @@ $("#batch-fmt-btn").addEventListener("click", e => {
   $("#batch-fmt-btn").setAttribute("aria-expanded", open ? "true" : "false");
 });
 $("#batch-format").addEventListener("click", e => {
-  const item = e.target.closest(".fmt-item[data-fmt]");
+  const item = targetClosest(e, ".fmt-item[data-fmt]");
   if(item) setBatchFormat(item.dataset.fmt, item.dataset.label);
 });
 addEventListener("keydown", e => { if(e.key === "Escape") closeFmtPick(); });
@@ -778,8 +780,8 @@ function tocPreviewOver(e){
   if(!tpEnabled || !TP_FINE.matches){ tocPreviewHide(); return; }
   /* 滚轮滑过整列时行会从指针下经过并触发 pointerover，刚滚过就不要再浮出 */
   if(performance.now() - tpScrollAt < 150) return;
-  const row = e.target.closest("#toc-list a[data-run]");
-  if(!row || e.target.closest(".fav, .del, .pick")){ tocPreviewHide(); return; }
+  const row = targetClosest(e, "#toc-list a[data-run]");
+  if(!row || targetClosest(e, ".fav, .del, .pick")){ tocPreviewHide(); return; }
   const item = tocIndex.get(row.dataset.run);
   if(!item){ tocPreviewHide(); return; }
   if(row === tpRow) return;
@@ -795,8 +797,8 @@ function tocPreviewMove(e){
     return;
   }
   if(performance.now() - tpScrollAt < 150) return;
-  const row = e.target.closest("#toc-list a[data-run]");
-  if(!row || e.target.closest(".fav, .del, .pick")) return;
+  const row = targetClosest(e, "#toc-list a[data-run]");
+  if(!row || targetClosest(e, ".fav, .del, .pick")) return;
   const item = tocIndex.get(row.dataset.run);
   if(item) tocPreviewShow(e, row, item);
 }
@@ -827,14 +829,14 @@ function setTocPreviewEnabled(on){
 function setCoversEnabled(on){
   coversEnabled = !!on;
   document.documentElement.classList.toggle("no-covers", !coversEnabled);
-  const rows = document.querySelectorAll("#toc-list a[data-run]");
+  const rows = $$("#toc-list a[data-run]");
   if(coversEnabled && rows.length && !document.querySelector("#toc-list .cover-img")){
     /* 页面本就是在关闭状态下载入的，目录里根本没有缩略图节点，重绘一次补上 */
     loadRuns(null, true);
     return;
   }
   rows.forEach(a => {
-    const img = a.querySelector(".cover-img");
+    const img = /** @type {HTMLImageElement | null} */ (a.querySelector(".cover-img"));
     if(!img) return;
     if(coversEnabled){
       if(!img.getAttribute("src")){
@@ -849,7 +851,7 @@ function setCoversEnabled(on){
 function setPager(page, pages, total, enabled){
   $("#pg-pages").textContent = pages;
   $("#pg-total").textContent = total;
-  const jump = $("#jump-page");
+  const jump = $input("#jump-page");
   jump.value = page;
   jump.max = pages;
   jump.disabled = !enabled;
@@ -865,7 +867,7 @@ async function loadRuns(page, silent){
   const note = $("#search-note");
   if(state.full && state.q.trim().length >= 2){
     /* 全文检索结果是另一种行结构：批量勾选在这里收起，避免两套入口打架 */
-    $("#batch-toggle").disabled = true;
+    $button("#batch-toggle").disabled = true;
     if(batchMode) setBatchMode(false);
     let res;
     try{ res = await jfetch("/api/search?q=" + encodeURIComponent(state.q.trim())); }
@@ -878,7 +880,7 @@ async function loadRuns(page, silent){
       SAMPLE.runs.forEach(x => tocIndex.set(x.run_id, x));
       $("#toc-hint").textContent = "共 " + SAMPLE.runs.length + " 期";
       setPager(1, 1, SAMPLE.runs.length, false);
-      $("#prev-page").disabled = $("#next-page").disabled = true;
+      $button("#prev-page").disabled = $button("#next-page").disabled = true;
       bindToc();
       syncPicks();
       return;
@@ -898,14 +900,14 @@ async function loadRuns(page, silent){
       '<li><p class="skeleton">没有匹配的期数</p></li>';
     $("#toc-hint").textContent = "全文检索";
     setPager("", "—", "—", false);
-    $("#prev-page").disabled = $("#next-page").disabled = true;
-    $("#jump-page").disabled = true;
+    $button("#prev-page").disabled = $button("#next-page").disabled = true;
+    $button("#jump-page").disabled = true;
     bindToc();
     syncPicks();
     return;
   }
   note.style.display = "none";
-  $("#batch-toggle").disabled = false;
+  $button("#batch-toggle").disabled = false;
 
   let r;
   try{
@@ -919,8 +921,8 @@ async function loadRuns(page, silent){
     rows.forEach(x => tocIndex.set(x.run_id, x));
     $("#toc-hint").textContent = "演示数据";
     setPager(1, 1, rows.length, false);
-    $("#prev-page").disabled = $("#next-page").disabled = true;
-    $("#jump-page").disabled = true;
+    $button("#prev-page").disabled = $button("#next-page").disabled = true;
+    $button("#jump-page").disabled = true;
     bindToc();
     syncPicks();
     return;
@@ -931,8 +933,8 @@ async function loadRuns(page, silent){
     '<li><p class="skeleton">' + (state.fav ? "还没有收藏任何一期" : "报告库还是空的，先去「投印新篇」解析一个视频") + '</p></li>';
   $("#toc-hint").textContent = "共 " + fmtNum(r.total) + " 期";
   setPager(r.page, r.pages, fmtNum(r.total), true);
-  $("#prev-page").disabled = r.page <= 1;
-  $("#next-page").disabled = r.page >= r.pages;
+  $button("#prev-page").disabled = r.page <= 1;
+  $button("#next-page").disabled = r.page >= r.pages;
   state.pages = r.pages;
   bindToc();
   syncPicks();
@@ -974,7 +976,7 @@ function rowOf(item, i){
    openFeature 初次渲染时 loadRuns 可能尚未完成或已用旧 currentRunId 画过，
    统一在这里收口，保证目录里「本期特稿」永远指向当前展示的那一期。 */
 function syncFeatureMarks(){
-  document.querySelectorAll("#toc-list a[data-run]").forEach(a => {
+  $$("#toc-list a[data-run]").forEach(a => {
     const isFeature = a.dataset.run === currentRunId;
     const li = a.closest("li");
     if(li) li.classList.toggle("feature-now", isFeature);
@@ -1038,12 +1040,12 @@ function collapseRow(row){
 }
 
 function bindToc(){
-  document.querySelectorAll("#toc-list a[data-run]").forEach(a => {
+  $$("#toc-list a[data-run]").forEach(a => {
     a.addEventListener("click", e => {
-      if(e.target.closest(".fav") || e.target.closest(".del")) return;
+      if(targetClosest(e, ".fav") || targetClosest(e, ".del")) return;
       e.preventDefault();
       if(batchMode){
-        const pick = a.querySelector(".pick");
+        const pick = /** @type {HTMLButtonElement | null} */ (a.querySelector(".pick"));
         if(pick && pick.disabled){
           toast("这一期带视频截图，Markdown 不含图片；请改用 PDF 导出");
         }else if(pick){
@@ -1055,14 +1057,14 @@ function bindToc(){
       document.getElementById("feature").scrollIntoView({behavior: scrollBehavior()});
     });
   });
-  document.querySelectorAll("#toc-list .pick").forEach(b => {
+  $$("#toc-list .pick").forEach(b => {
     b.addEventListener("click", e => {
       e.preventDefault();
       e.stopPropagation();
       togglePick(b.dataset.pickRun);
     });
   });
-  document.querySelectorAll("#toc-list .fav").forEach(b => {
+  $$("#toc-list .fav").forEach(b => {
     b.addEventListener("click", async e => {
       e.preventDefault();
       const runId = b.dataset.favRun, on = b.dataset.on === "1";
@@ -1079,7 +1081,7 @@ function bindToc(){
       }catch(err){ toast("操作失败：" + err.message); }
     });
   });
-  document.querySelectorAll("#toc-list .del").forEach(b => {
+  $$("#toc-list .del").forEach(b => {
     b.addEventListener("click", async e => {
       e.preventDefault();
       const runId = b.dataset.delRun;
@@ -1123,9 +1125,9 @@ let mode = "standard";
 function setReadMode(value){
   const pick = $("#read-mode-pick"), btn = $("#read-mode-btn");
   if(!pick || !btn) return false;
-  const item = pick.querySelector('.read-mode-item[data-mode="' + value + '"]');
+  const item = /** @type {HTMLElement | null} */ (pick.querySelector('.read-mode-item[data-mode="' + value + '"]'));
   if(!item) return false;
-  pick.querySelectorAll(".read-mode-item").forEach(x => x.classList.toggle("on", x === item));
+  $$(".read-mode-item", pick).forEach(x => x.classList.toggle("on", x === item));
   btn.dataset.mode = item.dataset.mode;
   btn.dataset.label = item.dataset.label;
   btn.textContent = "阅读模式 · " + item.dataset.label;
@@ -1143,7 +1145,7 @@ function setReadMode(value){
     btn.setAttribute("aria-expanded", open ? "true" : "false");
   });
   pick.addEventListener("click", e => {
-    const item = e.target.closest(".read-mode-item");
+    const item = targetClosest(e, ".read-mode-item");
     if(!item) return;
     e.stopPropagation();
     setReadMode(item.dataset.mode);
@@ -1155,7 +1157,8 @@ function setReadMode(value){
 let probeTimer = null;
 $("#url").addEventListener("blur", e => {
   /* 焦点移入预检行（如点分P 下拉）时不预检，避免下拉被重绘打断 */
-  if(e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest("#probeline")) return;
+  const rt = /** @type {HTMLElement | null} */ (e.relatedTarget);
+  if(rt && rt.closest && rt.closest("#probeline")) return;
   doProbe();
 });
 $("#url").addEventListener("input", () => {
@@ -1180,7 +1183,7 @@ function updatePageBlock(item){
   probeBlockMsg = tooLong
     ? "所选分P 时长 " + (item.duration_text || "") + " 超过 " + probeLimitText + "，暂不支持解析"
     : "";
-  $("#btn-submit").disabled = tooLong;
+  $button("#btn-submit").disabled = tooLong;
   const warn = document.getElementById("page-warn");
   if(warn) warn.textContent = tooLong ? " · 超过 " + probeLimitText + " 上限，暂不支持投印" : "";
 }
@@ -1206,11 +1209,11 @@ function wirePPick(){
     pick.classList.toggle("open");
     btn.setAttribute("aria-expanded", pick.classList.contains("open") ? "true" : "false");
   });
-  pick.querySelectorAll(".pp-item").forEach(it => it.addEventListener("click", () => {
+  $$(".pp-item", pick).forEach(it => it.addEventListener("click", () => {
     selPageNum = parseInt(it.dataset.page, 10) || 1;
     const item = probePages.find(x => x.page === selPageNum) || probePages[0];
     btn.innerHTML = "P" + item.page + " · " + esc(item.duration_text) + ' ▾';
-    pick.querySelectorAll(".pp-item").forEach(x => x.classList.toggle("on", Number(x.dataset.page) === selPageNum));
+    $$(".pp-item", pick).forEach(x => x.classList.toggle("on", Number(x.dataset.page) === selPageNum));
     pick.classList.remove("open");
     btn.setAttribute("aria-expanded", "false");
     updatePageBlock(item);
@@ -1218,24 +1221,24 @@ function wirePPick(){
 }
 document.addEventListener("click", e => {
   const pick = document.getElementById("page-pick");
-  if(pick && pick.classList.contains("open") && !e.target.closest(".ppick-wrap")) pick.classList.remove("open");
+  if(pick && pick.classList.contains("open") && !targetClosest(e, ".ppick-wrap")) pick.classList.remove("open");
   const langPick = document.getElementById("lang-pick");
-  if(langPick && langPick.classList.contains("open") && !e.target.closest(".lang-wrap")){
+  if(langPick && langPick.classList.contains("open") && !targetClosest(e, ".lang-wrap")){
     langPick.classList.remove("open");
     document.getElementById("lang-btn").setAttribute("aria-expanded", "false");
   }
   const modelPick = document.getElementById("model-pick");
-  if(modelPick && modelPick.classList.contains("open") && !e.target.closest(".model-wrap")){
+  if(modelPick && modelPick.classList.contains("open") && !targetClosest(e, ".model-wrap")){
     modelPick.classList.remove("open");
     document.getElementById("model-btn").setAttribute("aria-expanded", "false");
   }
   const modePick = document.getElementById("read-mode-pick");
-  if(modePick && modePick.classList.contains("open") && !e.target.closest(".mode-wrap")){
+  if(modePick && modePick.classList.contains("open") && !targetClosest(e, ".mode-wrap")){
     modePick.classList.remove("open");
     document.getElementById("read-mode-btn").setAttribute("aria-expanded", "false");
   }
   const fmtPick = document.getElementById("batch-format");
-  if(fmtPick && fmtPick.classList.contains("open") && !e.target.closest(".batch-fmt")) closeFmtPick();
+  if(fmtPick && fmtPick.classList.contains("open") && !targetClosest(e, ".batch-fmt")) closeFmtPick();
 });
 
 /* 语言自绘下拉：触发钮复用 .mode 胶囊（与模式按钮同一套样式），浮层同分P 选择器 */
@@ -1248,8 +1251,8 @@ document.addEventListener("click", e => {
     const open = pick.classList.toggle("open");
     btn.setAttribute("aria-expanded", open ? "true" : "false");
   });
-  pick.querySelectorAll(".lang-item").forEach(it => it.addEventListener("click", () => {
-    pick.querySelectorAll(".lang-item").forEach(x => x.classList.toggle("on", x === it));
+  $$(".lang-item", pick).forEach(it => it.addEventListener("click", () => {
+    $$(".lang-item", pick).forEach(x => x.classList.toggle("on", x === it));
     btn.dataset.lang = it.dataset.lang;
     btn.dataset.label = it.dataset.label;
     btn.textContent = "语言 · " + it.dataset.label;
@@ -1435,7 +1438,7 @@ async function loadSubmitSettings(){
     }
   });
   pick.addEventListener("click", e => {
-    const vendor = e.target.closest(".model-vendor");
+    const vendor = targetClosest(e, ".model-vendor");
     if(vendor){
       e.stopPropagation();
       const panel = vendor.parentElement.querySelector(".model-models");
@@ -1445,10 +1448,10 @@ async function loadSubmitSettings(){
       if(open) loadVendorModels(vendor.dataset.base, panel);
       return;
     }
-    const item = e.target.closest(".model-item");
+    const item = targetClosest(e, ".model-item");
     if(!item) return;
     e.stopPropagation();
-    pick.querySelectorAll(".model-item").forEach(x => x.classList.toggle("on", x === item));
+    $$(".model-item", pick).forEach(x => x.classList.toggle("on", x === item));
     btn.dataset.model = item.dataset.model || "";
     btn.dataset.base = item.dataset.base || "";
     btn.dataset.label = item.dataset.label || "默认";
@@ -1481,13 +1484,13 @@ let probedTitle = "";
 let probeOk = false;
 
 async function doProbe(){
-  const url = $("#url").value.trim();
+  const url = $input("#url").value.trim();
   if(url === lastProbedUrl) return; /* 同一输入不重复预检（点分P 下拉触发 blur 的场景） */
   const line = $("#probeline");
   if(!url){
     probePages = []; pageSelKey = null; lastProbedUrl = null; probeBlocked = false;
     probeBlockMsg = ""; probedExisting = null; probedTitle = ""; probeOk = false;
-    $("#btn-submit").disabled = false; line.innerHTML = ""; return;
+    $button("#btn-submit").disabled = false; line.innerHTML = ""; return;
   }
   line.innerHTML = "预检中…";
   try{
@@ -1500,7 +1503,7 @@ async function doProbe(){
     if(p.paywalled){
       probeBlocked = true;
       probeBlockMsg = p.message || "这类付费视频暂不支持解析";
-      $("#btn-submit").disabled = true;
+      $button("#btn-submit").disabled = true;
       line.innerHTML = '<span class="warn">' + esc(p.message) + '</span>';
       return;
     }
@@ -1509,7 +1512,7 @@ async function doProbe(){
     probeBlockMsg = p.too_long
       ? "视频时长 " + (p.duration_text || "") + " 超过 " + (p.limit_text || "上限") + "，暂不支持解析"
       : "";
-    $("#btn-submit").disabled = probeBlocked;
+    $button("#btn-submit").disabled = probeBlocked;
     /* 同一输入的重复预检保留用户已选的分P */
     const keepPage = (pageSelKey === url) ? selectedPage() : null;
     let html = "预检 · <b>" + esc(p.title || "未知标题") + "</b>";
@@ -1537,7 +1540,7 @@ async function doProbe(){
     probePages = []; pageSelKey = null; /* 预检失败放行原文，过期分P一并失效 */
     lastProbedUrl = url; probeBlocked = false; probeBlockMsg = "";
     probedExisting = null; probedTitle = ""; probeOk = false;
-    $("#btn-submit").disabled = false;
+    $button("#btn-submit").disabled = false;
     /* 付费内容类拒绝是确定性的（流水线会再次拦截），不追加「仍可提交」 */
     const rejected = String(e.message || "").indexOf("已拒绝解析") >= 0;
     line.innerHTML = OFFLINE ? "演示模式 · 预检在启动本地服务后可用"
@@ -1547,14 +1550,14 @@ async function doProbe(){
 }
 
 function resetSubmitState(){
-  const btn = $("#btn-submit");
+  const btn = $button("#btn-submit");
   btn.disabled = probeBlocked;
   btn.textContent = "投印 →";
   $("#submeta").innerHTML = "";
 }
 
 function beginSubmit(){
-  const btn = $("#btn-submit");
+  const btn = $button("#btn-submit");
   btn.disabled = true;
   btn.textContent = "排片中…";
   $("#submeta").innerHTML = "";
@@ -1574,12 +1577,12 @@ async function existingRunFor(target){
 }
 
 async function submitJob(){
-  const url = $("#url").value.trim();
+  const url = $input("#url").value.trim();
   if(!url){ toast("先填一个 B 站链接或 BV 号"); return; }
   if(probeBlocked){ toast(probeBlockMsg || "预检未通过，暂不能投印"); return; }
   /* 多P 视频：仅当分P 列表仍对应当前输入时才改写链接，避免过期分P 误选 */
   const target = (probePages.length && pageSelKey === url) ? withPage(url, selectedPage()) : url;
-  const btn = $("#btn-submit");
+  const btn = $button("#btn-submit");
   beginSubmit();
   try{
     let overwrite = false;
@@ -1593,10 +1596,12 @@ async function submitJob(){
       overwrite = true;
       beginSubmit();
     }
-    const frames = $("#frames-switch") ? !!$("#frames-switch").checked : false;
-    const lang = ($("#lang-btn") || {}).dataset ? ($("#lang-btn").dataset.lang || null) : null;
-    const modelWrite = ($("#model-btn") || {}).dataset ? ($("#model-btn").dataset.model || null) : null;
-    const modelBase = ($("#model-btn") || {}).dataset ? ($("#model-btn").dataset.base || null) : null;
+    const frames = $input("#frames-switch") ? !!$input("#frames-switch").checked : false;
+    const langBtn = $("#lang-btn");
+    const lang = langBtn ? (langBtn.dataset.lang || null) : null;
+    const modelBtn = $("#model-btn");
+    const modelWrite = modelBtn ? (modelBtn.dataset.model || null) : null;
+    const modelBase = modelBtn ? (modelBtn.dataset.base || null) : null;
     /* 投印策略：命中历史记录并确认覆盖时忽略缓存全量重跑；否则沿用已有产物，
        让取消后的重投从断点续跑，避免重复付费。转写引擎按 .env 配置。 */
     const job = await post("/api/jobs", {url: target, mode, frames, lang, model_write: modelWrite, llm_base_url: modelBase, no_cache: overwrite, keep_audio: false});
@@ -1626,7 +1631,7 @@ window.addEventListener("pageshow", e => {
 
 /* 行内改名：标题原地变输入框，回车保存 / Esc 或失焦取消 */
 function startRename(runId){
-  const h2 = document.querySelector("#feature-body .article h2");
+  const h2 = /** @type {HTMLElement | null} */ (document.querySelector("#feature-body .article h2"));
   if(!h2 || h2.dataset.renaming) return;
   const current = h2.textContent;
   h2.dataset.renaming = "1";
@@ -1748,14 +1753,14 @@ function renderHist(){
       : '<p style="padding:12px 14px;font-size:12.5px;color:var(--faint);margin:0;">暂无搜索记录</p>');
   box.classList.add("open");
   box.setAttribute("aria-hidden", "false");
-  box.querySelectorAll(".h-item").forEach(b => b.addEventListener("click", () => {
+  $$(".h-item", box).forEach(b => b.addEventListener("click", () => {
     const list = loadHist();
-    $("#q").value = list[Number(b.dataset.i)].q;
-    state.q = $("#q").value;
+    $input("#q").value = list[Number(b.dataset.i)].q;
+    state.q = $input("#q").value;
     closeHist();
     loadRuns(1);
   }));
-  box.querySelectorAll(".h-del").forEach(b => b.addEventListener("click", e => {
+  $$(".h-del", box).forEach(b => b.addEventListener("click", e => {
     e.stopPropagation();
     const list = loadHist();
     list.splice(Number(b.dataset.i), 1);
@@ -1775,7 +1780,7 @@ function closeHist(){
 $("#q").addEventListener("focus", renderHist);
 $("#q").addEventListener("keydown", e => { if(e.key === "Escape") closeHist(); });
 document.addEventListener("click", e => {
-  if(!e.target.closest(".qwrap")) closeHist();
+  if(!targetClosest(e, ".qwrap")) closeHist();
 });
 
 /* ================= 其它 ================= */
@@ -1785,24 +1790,24 @@ $("#q").addEventListener("compositionstart", () => { qComposing = true; });
 $("#q").addEventListener("compositionend", () => {
   /* 拼音上屏才算一次真正的输入：立即搜索并写入历史 */
   qComposing = false;
-  state.q = $("#q").value;
+  state.q = $input("#q").value;
   saveHist(state.q);
   loadRuns(1);
 });
 $("#q").addEventListener("input", e => {
   /* 输入法组合中（拼音未上屏）跳过，避免 s'c 这类中间串混进历史 */
-  if(qComposing || e.isComposing) return;
+  if(qComposing || /** @type {InputEvent} */ (e).isComposing) return;
   clearTimeout(qTimer);
   qTimer = setTimeout(() => {
-    state.q = $("#q").value;
+    state.q = $input("#q").value;
     saveHist(state.q);
     loadRuns(1);
   }, 350);
 });
-$("#fav-switch").addEventListener("change", e => { state.fav = e.target.checked; loadRuns(1); });
+$("#fav-switch").addEventListener("change", e => { state.fav = /** @type {HTMLInputElement} */ (e.target).checked; loadRuns(1); });
 $("#full-switch").addEventListener("change", e => {
-  state.full = e.target.checked;
-  $("#q").placeholder = state.full ? "在所有转写稿里搜关键词（至少 2 个字）…" : "按标题 / UP主 / BV 号过滤，或切到「全文」搜转写稿…";
+  state.full = /** @type {HTMLInputElement} */ (e.target).checked;
+  $input("#q").placeholder = state.full ? "在所有转写稿里搜关键词（至少 2 个字）…" : "按标题 / UP主 / BV 号过滤，或切到「全文」搜转写稿…";
   loadRuns(1);
 });
 $("#prev-page").addEventListener("click", () => { state.scrollAfterLoad = true; loadRuns(state.page - 1); });
@@ -1811,7 +1816,7 @@ $("#next-page").addEventListener("click", () => { state.scrollAfterLoad = true; 
 /* 封面取不到（本地文件、视频下架、离线演示）就收起缩略图，行高与其余条目一致。
    error 不冒泡，用捕获挂在列表容器上一次即可，翻页重绘也不必重绑。 */
 $("#toc-list").addEventListener("error", e => {
-  const img = e.target;
+  const img = /** @type {HTMLElement} */ (e.target);
   if(img && img.classList && img.classList.contains("cover-img") && img.parentElement){
     img.parentElement.classList.add("failed");
   }
@@ -1820,15 +1825,17 @@ $("#toc-list").addEventListener("error", e => {
 /* 跳页输入框：回车执行，change 时夹回有效范围 */
 $("#jump-page").addEventListener("keydown", e => {
   if(e.key !== "Enter") return;
-  const v = parseInt(e.target.value, 10);
+  const input = /** @type {HTMLInputElement} */ (e.target);
+  const v = parseInt(input.value, 10);
   if(!Number.isFinite(v)) return;
-  e.target.blur();
+  input.blur();
   state.scrollAfterLoad = true;
   loadRuns(Math.min(Math.max(1, v), state.pages));
 });
 $("#jump-page").addEventListener("change", e => {
-  const v = parseInt(e.target.value, 10);
-  if(Number.isFinite(v)) e.target.value = Math.min(Math.max(1, v), state.pages);
+  const input = /** @type {HTMLInputElement} */ (e.target);
+  const v = parseInt(input.value, 10);
+  if(Number.isFinite(v)) input.value = String(Math.min(Math.max(1, v), state.pages));
 });
 
 let progTicking = false;
@@ -1856,7 +1863,7 @@ function updateSpy(){
   /* 页面已滚到底时，最后一个区块可能够不到判定线（下方空间不足），
      直接点亮末项，保证「印务统计」可高亮可定位。 */
   if(scrollY + innerHeight >= doc.scrollHeight - 4) cur = spyIds[spyIds.length - 1];
-  document.querySelectorAll(".side-nav a[data-spy]").forEach(a =>
+  $$(".side-nav a[data-spy]").forEach(a =>
     a.classList.toggle("on", a.dataset.spy === cur));
   /* 回到顶部：滑过一段距离才淡入，停在页首时不占视线（用 visibility 保留占位，目录不跳动） */
   sideTop.classList.toggle("show", scrollY > SIDE_TOP_AT);
@@ -1870,7 +1877,7 @@ sideTop.addEventListener("click", () => scrollTo({top: 0, behavior: scrollBehavi
 const io = new IntersectionObserver(es => {
   es.forEach(e => { if(e.isIntersecting){ e.target.classList.add("in"); io.unobserve(e.target); } });
 }, {threshold: .1});
-document.querySelectorAll(".reveal").forEach(el => io.observe(el));
+$$(".reveal").forEach(el => io.observe(el));
 
 function refreshAll(){
   loadHero(); loadRuns(1, true); loadStats();
@@ -1904,7 +1911,7 @@ function updateConfFootnote(){
        用户改过默认值或手动拨过开关后不再覆盖 */
     if(!framesDefaultApplied && typeof c.frames === "boolean"){
       framesDefaultApplied = true;
-      const fs = $("#frames-switch");
+      const fs = $input("#frames-switch");
       if(fs) fs.checked = c.frames;
     }
   }).catch(() => {
@@ -1989,13 +1996,13 @@ function openSettings(){
   syncGeneralPane(); /* 通用页签：主题与投印默认值随开随显 */
   jfetch("/api/settings").then(s => {
     stEffectiveBaseUrl = s.base_url || "";
-    $("#st-base-url").value = s.base_url || "";
-    $("#st-model-plan").value = s.model_plan || "";
-    $("#st-model-write").value = s.model_write || "";
+    $input("#st-base-url").value = s.base_url || "";
+    $input("#st-model-plan").value = s.model_plan || "";
+    $input("#st-model-write").value = s.model_write || "";
     /* 转写引擎：页面选项即事实源。打开时预选当前生效的后端
        （用户覆盖过用覆盖值，否则用 .env 的值兜底），保存即以页面所选为准；
        生效值不在选项里（罕见别名）时动态补一项，保证回显不丢 */
-    const asrSel = $("#st-asr");
+    const asrSel = $select("#st-asr");
     const asrNow = s.asr_backend_custom || s.asr_backend || "funasr";
     if(!asrSel.querySelector('option[value="' + asrNow + '"]')){
       asrSel.add(new Option(asrNow + "（当前生效）", asrNow));
@@ -2005,12 +2012,12 @@ function openSettings(){
     stHasActiveKey = !!s.has_key;
     stActiveMasked = s.api_key_masked || "";
     stKeySource = s.source || "env";
-    const keyInput = $("#st-api-key");
+    const keyInput = $input("#st-api-key");
     keyInput.value = "";
     /* 当前端点能对上预设就选中它（用户只见 Key 输入框）；
        对不上说明是自定义网关，才露出 Base URL 一栏 */
     const preset = detectPreset(s.base_url || "");
-    $("#st-preset").value = preset;
+    $select("#st-preset").value = preset;
     setBaseVisible(preset === "custom");
     updateKeyPlaceholder();
     fetchModels(); /* 该端点保存过 Key 时，打开即带出可选模型 */
@@ -2030,10 +2037,10 @@ function setStNote(html, ok){
 }
 function settingsForm(){
   return {
-    api_key: $("#st-api-key").value.trim(),
-    base_url: $("#st-base-url").value.trim(),
-    model_plan: $("#st-model-plan").value.trim(),
-    model_write: $("#st-model-write").value.trim()
+    api_key: $input("#st-api-key").value.trim(),
+    base_url: $input("#st-base-url").value.trim(),
+    model_plan: $input("#st-model-plan").value.trim(),
+    model_write: $input("#st-model-write").value.trim()
   };
 }
 
@@ -2046,8 +2053,8 @@ function setAsrNote(html, ok){
 }
 
 $("#st-asr-save").addEventListener("click", async () => {
-  const btn = $("#st-asr-save");
-  const backend = $("#st-asr").value;
+  const btn = $button("#st-asr-save");
+  const backend = $select("#st-asr").value;
   if(!backend){ setAsrNote("请选择一个转写引擎", false); return; }
   btn.disabled = true;
   try{
@@ -2076,15 +2083,15 @@ let stKeySource = "env";
 function baseUrlKey(url){ return (url || "").trim().replace(/\/+$/, ""); }
 function savedKeyFor(base){ return stSavedKeys[baseUrlKey(base)] || ""; }
 function activeEndpointHasKey(){
-  const base = $("#st-base-url").value.trim() || stEffectiveBaseUrl;
+  const base = $input("#st-base-url").value.trim() || stEffectiveBaseUrl;
   return !!savedKeyFor(base)
     || (baseUrlKey(base) === baseUrlKey(stEffectiveBaseUrl) && stHasActiveKey);
 }
 /* 切换服务商/端点时更新 Key 输入框提示：已保存过就提示留空沿用 */
 function updateKeyPlaceholder(){
-  const base = $("#st-base-url").value.trim() || stEffectiveBaseUrl;
+  const base = $input("#st-base-url").value.trim() || stEffectiveBaseUrl;
   const saved = savedKeyFor(base);
-  const input = $("#st-api-key");
+  const input = $input("#st-api-key");
   if(saved){
     input.placeholder = "已保存 " + saved + "（留空保持不变）";
   }else if(baseUrlKey(base) === baseUrlKey(stEffectiveBaseUrl) && stHasActiveKey){
@@ -2123,10 +2130,10 @@ $("#st-base-url").addEventListener("input", updateKeyPlaceholder);
 
 /* Key 输入框显示/隐藏；不支持 CSS 遮罩的浏览器（Firefox）退回 type=password */
 if(!CSS.supports("-webkit-text-security", "disc")){
-  $("#st-api-key").type = "password";
+  $input("#st-api-key").type = "password";
 }
 $("#st-key-toggle").addEventListener("click", () => {
-  const input = $("#st-api-key");
+  const input = $input("#st-api-key");
   const masked = input.classList.toggle("st-key-masked");
   $("#st-key-toggle").textContent = masked ? "显示" : "隐藏";
 });
@@ -2136,8 +2143,8 @@ function applySuggest(){
      打开面板时输入框里的值多半是预设/已保存的模型名，拿它过滤会把
      刚拉到的列表滤成空（面板看起来「什么都没有」）——所以未输入前
      一律展开全部，输入后才按内容过滤 */
-  document.querySelectorAll(".st-suggest").forEach(panel => {
-    const input = $("#" + panel.dataset.target);
+  $$(".st-suggest").forEach(panel => {
+    const input = $input("#" + panel.dataset.target);
     if(!input) return;
     const q = stTypedQuery ? input.value.trim().toLowerCase() : "";
     const hits = stModelCache.filter(m => !q || m.toLowerCase().includes(q)).slice(0, 200);
@@ -2159,7 +2166,7 @@ function closeSuggest(){
 }
 
 ["st-model-plan", "st-model-write"].forEach(id => {
-  const input = document.getElementById(id);
+  const input = /** @type {HTMLInputElement} */ (document.getElementById(id));
   /* mousedown 先于 focus：已聚焦时再点击也能重新展开面板 */
   input.addEventListener("mousedown", () => {
     if(stSuggestFor !== input.id) openSuggest(input);
@@ -2175,11 +2182,11 @@ function closeSuggest(){
 });
 /* mousedown 抢在 blur 之前完成选中；preventDefault 避免焦点闪烁 */
 document.addEventListener("mousedown", e => {
-  const opt = e.target.closest(".st-opt");
+  const opt = targetClosest(e, ".st-opt");
   if(!opt) return;
   e.preventDefault();
-  const panel = opt.closest(".st-suggest");
-  const input = $("#" + panel.dataset.target);
+  const panel = /** @type {HTMLElement | null} */ (opt.closest(".st-suggest"));
+  const input = $input("#" + panel.dataset.target);
   if(input){
     input.value = opt.dataset.v;
     input.dispatchEvent(new Event("input"));
@@ -2203,19 +2210,19 @@ $("#nav-settings").addEventListener("click", e => { e.preventDefault(); openSett
 let stVeilPressed = false;
 $("#settings-veil").addEventListener("mousedown", e => { stVeilPressed = (e.target === e.currentTarget); });
 $("#settings-veil").addEventListener("click", e => {
-  if(e.target.id === "settings-veil" && stVeilPressed) closeSettings();
+  if(/** @type {HTMLElement} */ (e.target).id === "settings-veil" && stVeilPressed) closeSettings();
   stVeilPressed = false;
 });
 addEventListener("keydown", e => { if(e.key === "Escape") closeSettings(); });
 
 $("#st-preset").addEventListener("change", e => {
-  const v = e.target.value;
+  const v = /** @type {HTMLSelectElement} */ (e.target).value;
   const p = LLM_PRESETS[v];
   if(p){
     /* 选预设 = Base URL 与模型名自动带出，用户只填 Key */
-    $("#st-base-url").value = p.base_url;
-    $("#st-model-plan").value = p.plan;
-    $("#st-model-write").value = p.write;
+    $input("#st-base-url").value = p.base_url;
+    $input("#st-model-plan").value = p.plan;
+    $input("#st-model-write").value = p.write;
     setBaseVisible(false);
     updateKeyPlaceholder(); /* 这家之前保存过 Key 就提示「留空保持不变」 */
     fetchModels(); /* 换厂商后按新端点刷新模型列表 */
@@ -2227,7 +2234,7 @@ $("#st-preset").addEventListener("change", e => {
 });
 
 $("#st-save").addEventListener("click", async () => {
-  const btn = $("#st-save");
+  const btn = $button("#st-save");
   const form = settingsForm();
   if(!form.base_url){ setStNote("Base URL 不能为空", false); return; }
   btn.disabled = true;
@@ -2249,9 +2256,9 @@ $("#st-save").addEventListener("click", async () => {
 });
 
 $("#st-test").addEventListener("click", async () => {
-  const btn = $("#st-test");
+  const btn = $button("#st-test");
   btn.disabled = true; btn.textContent = "测试中…";
-  setStNote("正在向 " + esc($("#st-base-url").value.trim() || "当前网关") + " 发送测试请求…");
+  setStNote("正在向 " + esc($input("#st-base-url").value.trim() || "当前网关") + " 发送测试请求…");
   try{
     const r = await post("/api/settings/test", settingsForm());
     setStNote(r.note
@@ -2278,10 +2285,10 @@ $("#st-reset").addEventListener("click", async () => {
 });
 
 /* ================= 设置弹窗：页签 ================= */
-document.querySelectorAll(".st-tab").forEach(tab => {
+$$(".st-tab").forEach(tab => {
   tab.addEventListener("click", () => {
-    document.querySelectorAll(".st-tab").forEach(x => x.classList.toggle("on", x === tab));
-    document.querySelectorAll(".st-pane").forEach(p => p.classList.toggle("on", p.id === "st-pane-" + tab.dataset.tab));
+    $$(".st-tab").forEach(x => x.classList.toggle("on", x === tab));
+    $$(".st-pane").forEach(p => p.classList.toggle("on", p.id === "st-pane-" + tab.dataset.tab));
   });
 });
 
@@ -2302,9 +2309,9 @@ function applyDefaultsToForm(){
   if(typeof d.lang === "string"){
     const btn = $("#lang-btn"), pick = $("#lang-pick");
     /* 历史默认值里的空串（旧「跟随配置」）统一视作中文 */
-    const item = pick ? pick.querySelector('.lang-item[data-lang="' + (d.lang || "zh") + '"]') : null;
+    const item = pick ? /** @type {HTMLElement | null} */ (pick.querySelector('.lang-item[data-lang="' + (d.lang || "zh") + '"]')) : null;
     if(btn && item){
-      pick.querySelectorAll(".lang-item").forEach(x => x.classList.toggle("on", x === item));
+      $$(".lang-item", pick).forEach(x => x.classList.toggle("on", x === item));
       btn.dataset.lang = item.dataset.lang;
       btn.dataset.label = item.dataset.label;
       btn.textContent = "语言 · " + item.dataset.label;
@@ -2312,7 +2319,7 @@ function applyDefaultsToForm(){
   }
   if(typeof d.frames === "boolean"){
     framesDefaultApplied = true;
-    const fs = $("#frames-switch");
+    const fs = $input("#frames-switch");
     if(fs) fs.checked = d.frames;
   }
   /* 未保存过默认值时保持开启，与旧版行为一致 */
@@ -2322,26 +2329,26 @@ function applyDefaultsToForm(){
 
 function syncThemeSeg(){
   const t = (window.videreadTheme ? window.videreadTheme.get() : document.documentElement.dataset.theme) || "light";
-  document.querySelectorAll("#st-theme-seg .mode").forEach(x => x.classList.toggle("on", x.dataset.theme === t));
+  $$("#st-theme-seg .mode").forEach(x => x.classList.toggle("on", x.dataset.theme === t));
 }
 
 function syncGeneralPane(){
   syncThemeSeg();
   const d = storedDefaults();
-  document.querySelectorAll("#st-mode-seg .mode").forEach(x => x.classList.toggle("on", (x.dataset.dmode || "") === (d.mode || "standard")));
-  document.querySelectorAll("#st-lang-seg .mode").forEach(x => x.classList.toggle("on", (x.dataset.dlang || "") === (d.lang || "zh")));
-  const fs = $("#st-def-frames");
+  $$("#st-mode-seg .mode").forEach(x => x.classList.toggle("on", (x.dataset.dmode || "") === (d.mode || "standard")));
+  $$("#st-lang-seg .mode").forEach(x => x.classList.toggle("on", (x.dataset.dlang || "") === (d.lang || "zh")));
+  const fs = $input("#st-def-frames");
   if(fs) fs.checked = !!d.frames;
-  const pv = $("#st-def-preview");
+  const pv = $input("#st-def-preview");
   if(pv) pv.checked = d.preview !== false;
-  const cv = $("#st-def-covers");
+  const cv = $input("#st-def-covers");
   if(cv) cv.checked = d.covers !== false;
   const note = $("#st-gen-note");
   if(note){ note.textContent = ""; note.className = "st-note"; }
 }
 
 /* 主题分段钮：点击立即生效并持久化（与旧页头滑块同语义），不用等保存 */
-document.querySelectorAll("#st-theme-seg .mode").forEach(b => {
+$$("#st-theme-seg .mode").forEach(b => {
   b.addEventListener("click", () => {
     if(window.videreadTheme) window.videreadTheme.set(b.dataset.theme);
     syncThemeSeg();
@@ -2349,24 +2356,24 @@ document.querySelectorAll("#st-theme-seg .mode").forEach(b => {
 });
 
 /* 默认模式 / 默认语言分段钮：组内单选，点选后待保存 */
-document.querySelectorAll("#st-mode-seg, #st-lang-seg").forEach(seg => {
-  seg.querySelectorAll(".mode").forEach(b => {
+$$("#st-mode-seg, #st-lang-seg").forEach(seg => {
+  $$(".mode", seg).forEach(b => {
     b.addEventListener("click", () => {
-      seg.querySelectorAll(".mode").forEach(x => x.classList.toggle("on", x === b));
+      $$(".mode", seg).forEach(x => x.classList.toggle("on", x === b));
     });
   });
 });
 
 $("#st-gen-save").addEventListener("click", () => {
-  const mb = document.querySelector("#st-mode-seg .mode.on");
-  const lb = document.querySelector("#st-lang-seg .mode.on");
+  const mb = $("#st-mode-seg .mode.on");
+  const lb = $("#st-lang-seg .mode.on");
   const d = {
     mode: mb ? mb.dataset.dmode : "standard",
     lang: lb ? lb.dataset.dlang : "zh",
     label: lb ? (lb.dataset.dlabel || "中文") : "中文",
-    frames: !!($("#st-def-frames") && $("#st-def-frames").checked),
-    preview: !!($("#st-def-preview") && $("#st-def-preview").checked),
-    covers: !!($("#st-def-covers") && $("#st-def-covers").checked),
+    frames: !!($input("#st-def-frames") && $input("#st-def-frames").checked),
+    preview: !!($input("#st-def-preview") && $input("#st-def-preview").checked),
+    covers: !!($input("#st-def-covers") && $input("#st-def-covers").checked),
   };
   try{ localStorage.setItem("videread.defaults", JSON.stringify(d)); }catch(e){}
   applyDefaultsToForm();

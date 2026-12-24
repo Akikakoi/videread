@@ -1,6 +1,31 @@
 "use strict";
 /* 编辑风三页共用：DOM 查询、HTML 转义、阶段名、任务终态与滚动偏好。 */
-const $ = s => document.querySelector(s);
+/** @param {string} s @returns {HTMLElement | null} */
+const $ = s => /** @type {HTMLElement | null} */ (document.querySelector(s));
+/** @param {string} s @returns {HTMLButtonElement | null} */
+const $button = s => /** @type {HTMLButtonElement | null} */ ($(s));
+/** @param {string} s @returns {HTMLInputElement | null} */
+const $input = s => /** @type {HTMLInputElement | null} */ ($(s));
+/** @param {string} s @returns {HTMLSelectElement | null} */
+const $select = s => /** @type {HTMLSelectElement | null} */ ($(s));
+/**
+ * @param {string} s
+ * @param {ParentNode} [root]
+ * @returns {HTMLElement[]}
+ */
+const $$ = (s, root = document) => Array.from(
+  root.querySelectorAll(s),
+  node => /** @type {HTMLElement} */ (node),
+);
+/**
+ * @param {Event} e
+ * @param {string} selector
+ * @returns {HTMLElement | null}
+ */
+const targetClosest = (e, selector) => {
+  const target = /** @type {any} */ (e.target);
+  return target && typeof target.closest === "function" ? target.closest(selector) : null;
+};
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const STAGES = ["下载","音频处理","转写","规范化","结构规划","截图","逐节写作","渲染"];
 const JOB_TERMINAL = new Set(["done","cancelled","failed","error"]);

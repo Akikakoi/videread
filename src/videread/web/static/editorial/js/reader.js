@@ -1,5 +1,5 @@
 "use strict";
-const API = (location.protocol === "file:") ? "http://127.0.0.1:8765" : "";
+const READER_API = (location.protocol === "file:") ? "http://127.0.0.1:8765" : "";
 
 const params = new URLSearchParams(location.search);
 let runId = params.get("run_id") || "";
@@ -15,15 +15,15 @@ if(PNG_MODE) document.documentElement.classList.add("png-mode");
 
 const page = document.getElementById("reader-page");
 const progress = document.getElementById("progress");
-let progTicking = false;
+let readerProgTicking = false;
 function updateProgress(){
   const h = document.documentElement;
   progress.style.width = (h.scrollTop / (h.scrollHeight - h.clientHeight) * 100) + "%";
-  progTicking = false;
+  readerProgTicking = false;
 }
 addEventListener("scroll", () => {
-  if(progTicking) return;
-  progTicking = true;
+  if(readerProgTicking) return;
+  readerProgTicking = true;
   requestAnimationFrame(updateProgress);
 }, {passive: true});
 
@@ -35,7 +35,7 @@ if(!runId){
 
 async function open(runId, sec){
   try{
-    const res = await fetch(API + "/report/" + encodeURIComponent(runId));
+    const res = await fetch(READER_API + "/report/" + encodeURIComponent(runId));
     if(!res.ok) throw new Error("HTTP " + res.status);
     const doc = new DOMParser().parseFromString(await res.text(), "text/html");
     const head = doc.querySelector(".report-head");
@@ -85,8 +85,11 @@ async function open(runId, sec){
     const h1 = page.querySelector("h1");
     document.title = (h1 ? h1.textContent.trim() + " — " : "") + "VIDEREAD 视读";
     document.getElementById("reader-run").textContent = runId;
-    document.getElementById("back").href = "/editorial";
-    if(location.protocol === "file:") document.getElementById("back").href = "about:blank";
+    const back = /** @type {HTMLAnchorElement | null} */ (document.getElementById("back"));
+    if(back){
+      back.href = "/editorial";
+      if(location.protocol === "file:") back.href = "about:blank";
+    }
     if(sec) jump(sec);
     buildNav();
     if(PNG_MODE) document.title = "VRH:" + document.documentElement.scrollHeight;

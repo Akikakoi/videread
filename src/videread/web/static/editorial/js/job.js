@@ -21,8 +21,9 @@ function toast(msg){
 async function fetchJson(path){
   const r = await fetch(path);
   if(!r.ok){
-    let detail = r.status;
-    try{ const j = await r.json(); if(j && j.detail) detail = j.detail; }catch(e){}
+    let detail = String(r.status);
+    try{ const j = await r.json(); if(j && j.detail) detail = String(j.detail); }catch(e){}
+    /** @type {Error & {status?: number}} */
     const err = new Error(detail);
     err.status = r.status;
     throw err;
@@ -35,8 +36,8 @@ async function getSnapshot(){
 async function postCancel(){
   const r = await fetch("/api/jobs/" + encodeURIComponent(job_id) + "/cancel", {method: "POST"});
   if(!r.ok){
-    let detail = r.status;
-    try{ const j = await r.json(); if(j && j.detail) detail = j.detail; }catch(e){}
+    let detail = String(r.status);
+    try{ const j = await r.json(); if(j && j.detail) detail = String(j.detail); }catch(e){}
     throw new Error(detail);
   }
 }
@@ -264,8 +265,9 @@ function subscribe(){
     renderJob(await getSnapshot());
   });
   es.addEventListener("error", async ev => {
-    if(ev.data){
-      const d = JSON.parse(ev.data);
+    const data = /** @type {MessageEvent} */ (ev).data;
+    if(data){
+      const d = JSON.parse(data);
       pushLog("[错误] " + (d.message || "任务失败") + (d.hint ? " · " + d.hint : ""), true);
       es.close(); es = null;
       renderJob(await getSnapshot());
@@ -297,7 +299,7 @@ function startPolling(){
     $("#job-url").textContent = "工单号 " + job_id + " · " + err.message;
     $("#stepper").outerHTML = '<p style="color:var(--muted);font-size:14px;">链接可能已过期，或工单号有误。<a href="/editorial" style="color:var(--accent)">回到编辑部重新投印 →</a></p>';
     $("#log").style.display = "none";
-    document.querySelectorAll(".proof-h").forEach(el => { el.style.display = "none"; });
+    document.querySelectorAll(".proof-h").forEach(el => { /** @type {HTMLElement} */ (el).style.display = "none"; });
     return;
   }
   renderJob(job);

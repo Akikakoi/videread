@@ -1,18 +1,55 @@
 /* 编辑部三页共用基础层：主题令牌、重置、主题开关、toast 与滚动条。
    页面级版式（报头、正文、栏宽等）留在各自的 css 里。 */
 :root{
-  --paper:#FAF7F1; --paper-deep:#F3EEE3;
-  --ink:#17140E; --muted:#6E675A; --faint:#A39B8A;
-  --lead:#2E2A20; --soft:#3A352A; --body:#26221A;
-  --hairline:#D9D2C2; --accent:#A6331E;
   --serif:"Fraunces","Noto Serif SC","Source Han Serif SC","Songti SC","STZhongsong","SimSun",serif;
   --sans:"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;
   --mono:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Consolas,monospace;
   --ease:cubic-bezier(.22,.61,.36,1);--t-fast:.18s;--t:.28s;--t-slow:.8s;
-  --ok:#2E6B4F;
 }
 
-/* ── 深夜印刷间：深色主题令牌（浅色配方整体翻转，强调红提亮保对比）── */
+/* ── 皮肤：只换纸墨色板，不改版式与字体 ──
+   每个皮肤块同时挂到页面的 html[data-skin] 与皮肤面板色卡项的 .skin-chip，
+   后者只为让每个色样格用自己的纸/墨/强调色画三色样，不影响选项文字与页面其他元素。
+   皮肤块必须写在深色块之前：同权重（html[data-skin] 与 html[data-theme="dark"]）
+   下靠源序让「深夜印刷间」在深色时覆盖皮肤。 */
+:root, html[data-skin="morning"], .skin-opt[data-skin="morning"] .skin-chip{
+  /* 晨刊（默认）：暖米纸 + 墨 + 朱砂 */
+  --paper:#FAF7F1; --paper-deep:#F3EEE3;
+  --ink:#17140E; --muted:#6E675A; --faint:#A39B8A;
+  --lead:#2E2A20; --soft:#3A352A; --body:#26221A;
+  --hairline:#D9D2C2; --accent:#A6331E; --ok:#2E6B4F;
+}
+html[data-skin="cobalt"], .skin-opt[data-skin="cobalt"] .skin-chip{
+  /* 青花：冷白宣纸 + 墨青 + 靛蓝 */
+  --paper:#F5F7F9; --paper-deep:#E9EEF3;
+  --ink:#13202E; --muted:#5C6A78; --faint:#96A3AF;
+  --lead:#253548; --soft:#314252; --body:#1E2C3B;
+  --hairline:#CFD9E2; --accent:#1F4E8C; --ok:#2E6B5F;
+}
+html[data-skin="moss"], .skin-opt[data-skin="moss"] .skin-chip{
+  /* 竹苔：竹青纸 + 墨绿 + 铜棕 */
+  --paper:#F3F5EA; --paper-deep:#E8ECDC;
+  --ink:#1B2416; --muted:#5F6B56; --faint:#9BA690;
+  --lead:#2C3824; --soft:#3D4A34; --body:#26311F;
+  --hairline:#D2DAC3; --accent:#8A5A1F; --ok:#2E6B4F;
+}
+html[data-skin="kraft"], .skin-opt[data-skin="kraft"] .skin-chip{
+  /* 牛皮纸：旧档黄褐 + 深褐 + 赭红 */
+  --paper:#F1E8D6; --paper-deep:#E6D9BF;
+  --ink:#241A0F; --muted:#6B5C47; --faint:#A7967D;
+  --lead:#3A2C1B; --soft:#4A3A27; --body:#2E2316;
+  --hairline:#D3C3A6; --accent:#9C3B1C; --ok:#3D6B45;
+}
+html[data-skin="plum"], .skin-opt[data-skin="plum"] .skin-chip{
+  /* 烟紫：灰紫纸 + 暗紫 + 绛梅 */
+  --paper:#F5F1F5; --paper-deep:#EAE2EC;
+  --ink:#241A28; --muted:#6A5C6E; --faint:#A597AA;
+  --lead:#35283A; --soft:#453549; --body:#2C2130;
+  --hairline:#D6C9D9; --accent:#8E2F5C; --ok:#2E6B4F;
+}
+
+/* ── 深夜印刷间：深色主题令牌（浅色配方整体翻转，强调红提亮保对比）
+   放在皮肤块之后：深色时覆盖任何皮肤，皮肤选择仍保留，切回浅色恢复 ── */
 html[data-theme="dark"]{
   --paper:#14120E; --paper-deep:#1C1914;
   --ink:#EDE6D6; --muted:#A89F8C; --faint:#6E675A;
@@ -39,6 +76,48 @@ body{
 .theme-switch[data-appearance="dark"] .knob{transform:translateX(16px);background:var(--paper);}
 .theme-switch:hover .theme-label{color:var(--accent);}
 
+/* ---------- 皮肤切换：页头按钮 + 色卡浮层（三页共用）
+   入口按钮沿用主题开关的小号 mono 文字钮；浮层遵循「浮层」规范：
+   paper 底 + 1px hairline + 顶部 2px 墨线，选项间 hairline 分隔、hover 深纸底。 ---------- */
+.skin-wrap{position:relative;display:inline-flex;align-items:center;}
+.skin-switch{
+  display:inline-flex;align-items:center;gap:6px;border:0;background:none;cursor:pointer;
+  font-family:var(--mono);font-size:12px;letter-spacing:1px;color:var(--ink);padding:0;
+  transition:color var(--t);
+}
+.skin-switch:hover,.skin-switch[aria-expanded="true"]{color:var(--accent);}
+.skin-switch .skin-caret{font-size:9px;line-height:1;color:var(--muted);transition:transform var(--t) var(--ease),color var(--t);}
+.skin-switch[aria-expanded="true"] .skin-caret{transform:rotate(180deg);color:var(--accent);}
+.skin-pick{
+  position:absolute;top:calc(100% + 8px);right:0;z-index:40;min-width:216px;
+  background:var(--paper);border:1px solid var(--hairline);border-top:2px solid var(--ink);
+  box-shadow:0 14px 34px rgba(23,20,14,.12);display:none;text-align:left;
+}
+.skin-pick.open{display:block;animation:skinDrop var(--t-fast) var(--ease) both;}
+@keyframes skinDrop{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+.skin-pick-hint{
+  display:block;padding:8px 14px;border-bottom:1px solid var(--hairline);
+  font-family:var(--mono);font-size:10px;line-height:1.7;letter-spacing:.5px;color:var(--muted);
+}
+.skin-pick-hint[hidden]{display:none;}
+.skin-opt{
+  display:flex;align-items:center;gap:10px;width:100%;padding:9px 14px;background:none;border:0;
+  border-bottom:1px solid var(--hairline);cursor:pointer;text-align:left;
+  font-family:var(--sans);font-size:13px;color:var(--ink);
+  transition:background var(--t-fast),color var(--t-fast);
+}
+.skin-opt:last-child{border-bottom:0;}
+.skin-opt:hover{background:var(--paper-deep);color:var(--accent);}
+.skin-opt.on{color:var(--accent);}
+.skin-opt .skin-chip{display:inline-flex;flex:none;border:1px solid var(--hairline);}
+.skin-opt .skin-chip i{display:block;width:9px;height:14px;}
+.skin-opt .skin-chip .sw-paper{background:var(--paper);}
+.skin-opt .skin-chip .sw-ink{background:var(--ink);border-left:1px solid var(--hairline);border-right:1px solid var(--hairline);}
+.skin-opt .skin-chip .sw-accent{background:var(--accent);}
+.skin-opt .skin-opt-name{flex:1;}
+.skin-opt .skin-opt-mark{font-family:var(--mono);font-size:11px;color:var(--accent);visibility:hidden;}
+.skin-opt.on .skin-opt-mark{visibility:visible;}
+
 /* ---------- toast（主页 / 工单页） ---------- */
 #toast{
   position:fixed;right:24px;bottom:24px;z-index:98;
@@ -55,6 +134,8 @@ body{
 @media (prefers-reduced-motion: reduce){
   html{scroll-behavior:auto;}
   .theme-switch .knob,.theme-switch .track{transition:none;}
+  .skin-switch,.skin-switch .skin-caret,.skin-opt{transition:none;}
+  .skin-pick.open{animation:none;}
   #toast,#toast.out{animation:none;}
 }
 

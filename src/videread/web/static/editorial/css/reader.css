@@ -259,6 +259,7 @@
    无头浏览器整页截图：隐藏纯交互件（进度条 / 主题钮 / 悬浮导航），
    报头与页脚是版式的一部分，保留。 */
 html.png-mode #progress{display:none;}
-html.png-mode .bar .theme-switch{display:none;}
+html.png-mode .bar .theme-switch,
+html.png-mode .bar .skin-wrap{display:none;}
 html.png-mode .report-nav{display:none;}
 @media (max-width:640px){ .page{padding:40px 20px 96px;} .bar{padding:12px 20px;} }
