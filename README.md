@@ -7,7 +7,7 @@
 - **可追溯**：正文段落通过 `data-source-units` 回指转写单元 id
 - **可观测**：每次运行写出 `run.trace.jsonl`，逐阶段记录耗时与 token 用量
 
-完整的接口契约、数据 schema 与验收标准见 [videread-开发文档.md](videread-开发文档.md)。
+完整的接口契约、数据 schema 与验收标准见 [docs/videread-开发文档.md](docs/videread-开发文档.md)。
 
 ## 效果预览
 
@@ -172,7 +172,7 @@ videread-web                     # 安装后的服务命令
 
 - **同一时刻只执行一个任务，其余排队**：提交时若已有任务在跑，新任务进入 FIFO 队列（上限 10 个，超出返回 409），前一个结束后自动开跑；串行既是个人工具的取舍，也避免争用同一 run 目录、重复付费。队列落盘在产物根目录的 `.jobs.sqlite3`：服务重启后排队任务自动恢复执行，重启时正在跑的任务标记为已中断（已落盘产物保留，重新提交同一视频即断点续跑）。批量场景也可以直接用 CLI 的 `.txt` 列表。
 - **支持取消**：工单页点「取消投印」，流水线在最近的检查点（阶段边界、ASR 切段之间、逐节写作各节之间）停止；排队中的任务直接出队。已落盘产物照常保留，重新提交同一视频即可从断点续跑，已完成的节不再重复付费；只有命中已有报告并确认「覆盖重印」时才会忽略缓存全量重跑。
-- **主题**：报头开关在浅色 / 深色两档间直接切换，默认浅色；选择存浏览器 localStorage，换浏览器不迁移。深色为「深夜印刷间」配色（深纸底 / 暖白字 / 强调红提亮），主页、阅读页、工单页三页同步。
+- **主题与皮肤**：报头控件提供浅色 / 深色两档与五套皮肤（晨刊默认、青花、竹苔、牛皮纸、烟紫）；主题开关在浅色 / 深色间直接切换，皮肤按钮展开色卡浮层点选即生效。深色一律显示「深夜印刷间」并覆盖皮肤（切回浅色恢复原皮肤，深色下点皮肤会切回浅色），皮肤只换纸墨色板不改版式。选择存浏览器 localStorage（`videread.theme` / `videread.skin`），换浏览器不迁移；主页、阅读页、工单页三页同步。
 - **收藏报告**：目录行「☆」按报告（run）标记收藏，收藏开关只显示收藏项并按收藏先后排序；收藏存在产物根目录的 `.favorites.json`，删除报告时同步摘除，换 `--out` 则跟随该目录。
 - **报告库分页**：往期目录每页 10 条（后端支持 5 / 10 / 20 / 50），关键词过滤 + 页码跳转，全部走服务端查询。
 - **批量导出**：往期目录点「批量导出」进入勾选模式，可跨页勾选、全选本页；可选 Markdown / PDF / PNG，打包为 ZIP 一次下载。Markdown 与单份导出同规则——不含视频截图，带截图的报告在勾选阶段就不可选（切到 PDF / PNG 后恢复可选）；接口收到这类组合也会整批拒绝并点名，不会交出缺文件的压缩包。PDF / PNG 命中 run 目录里的缓存时直接打包，不重复调用浏览器。
@@ -249,6 +249,8 @@ videread/
 │  ├─ render.py trace.py      # 模板填充与埋点
 │  ├─ web/                    # 本地 Web 服务（FastAPI；static/editorial/ 编辑风前端）
 │  └─ templates/              # standard/deep 共用 + brief + outline 三套模板
+├─ docs/                      # 开发文档、设计规范配套资料、历史计划（plans/）与截图
+├─ design.md                  # 编辑部 / 印刷间设计规范
 ├─ runs/                      # 运行产物（不入库）
 └─ tests/                     # 离线用例（pytest）+ tests/js/ 前端脚本用例
 ```
@@ -258,19 +260,30 @@ videread/
 ## 测试
 
 ```powershell
-pytest -q                         # 离线单测：427 条，不联网、不调用 ffmpeg / LLM
+pytest -q                         # 离线单测：617 条，不联网、不调用 ffmpeg / LLM
+pytest -q --cov --cov-report=term-missing  # 追加覆盖率报告，分支覆盖率低于 80% 即失败（门禁同 CI）
+pytest -m e2e -q                  # 浏览器端到端：10 条，真实 videread.web 进程 + Playwright 无头浏览器
 ruff check .                      # lint
 mypy                              # 类型检查（src）
-node --test tests/js/*.test.mjs   # 前端编辑风脚本：21 条，Node 22+ 内置 test runner，零 npm 依赖
+node --test tests/js/*.test.mjs   # 前端编辑风脚本：25 条，Node 22+ 内置 test runner，零 npm 依赖
+npx --yes -p typescript@5.9 tsc -p tsconfig.json  # 前端脚本 JSDoc 类型检查（checkJs，零 npm 依赖）
+bandit -q -r src -ll              # 安全静态扫描：中危 / 高危即失败
+pip-audit --skip-editable         # 依赖漏洞审计（联网）
+
+# 可选：变异测试（先 pip install -e ".[mutation]"，仅限 transcript / writer / outline 三个核心模块）
+mutmut run                        # 全部离线用例参与测试映射，耗时较长；Windows 上 spawn 隔离更慢
+mutmut results                    # 查看存活变异体；mutmut show <变异体名> 可看具体改动
 ```
 
-离线套件不联网、不调用 ffmpeg 与 LLM，`tests/conftest.py` 自动注入哑密钥。联网集成用例标记 `network`，默认被 `pyproject.toml` 的 `-m 'not network'` 排除：
+可选变异测试的配置在 `pyproject.toml` 的 `[tool.mutmut]`：只变异 `transcript.py` / `writer.py` / `outline.py` 三个核心模块，`mutate_only_covered_lines = true` 聚焦被离线用例覆盖的行；`.mutants/` 是可随时删除的临时产物（已忽略），`report/llm.py` 等涉及网络调用的模块不在变异范围。该工具不接入 CI 门禁，建议改动核心模块后本地按需运行，结合 `mutmut results` 判断是否缺少边界断言。在 528 条离线用例基线下实测（Windows / Python 3.14）：1469 个变异体，1289 杀死、180 存活，变异分数 87.7%；存活项多为提示文案或等价格式写法，可用 `mutmut show <变异体名>` 抽查。
+
+离线套件不联网、不调用 ffmpeg 与 LLM，`tests/conftest.py` 自动注入哑密钥；其中 `tests/test_llm.py` 用本机回环假 OpenAI 服务 + 真实 `openai` SDK 验证 Chat Completions 鉴权/请求体/重试分类/JSON 解析与并发锁契约，`tests/test_download_contract.py` 用本机回环假 B 站接口与捕获的 yt-dlp 命令验证 view/nav/player wbi 签名、字幕 API→yt-dlp 回退、元信息校验和音频/片段命令契约，`tests/test_dashscope_asr.py` 验证上传策略→OSS 表单上传→异步任务提交/轮询/拉取全链路与重试退避，`tests/test_whisper_contract.py` 用真实 `openai` SDK 验证 whisper multipart 转写请求、空转写重试与分段缓存，`tests/test_local_whisper.py` 通过注入假 `faster_whisper` 模块验证可选依赖缺失指引、懒加载、取消检查与进度回调，`tests/test_smoke_process.py` 会真实启动 `videread.web` 子进程并离线构建 wheel 校验模板/静态资源与入口脚本，`tests/test_properties.py`（Hypothesis）校验时间戳解析、转写切分与 HTML 清洗不变量，`tests/test_templates_golden.py` 比对四种模式的渲染黄金快照（有意改模板后用 `VIDEREAD_UPDATE_GOLDENS=1 pytest tests/test_templates_golden.py` 重新生成），`tests/test_jobs_persistence.py` 含落盘故障注入与硬杀子进程恢复用例，`tests/test_security.py` 覆盖路径穿越与凭据未入库检查。浏览器 E2E 需先 `pip install -e ".[dev,e2e]"` 并准备浏览器：本机可用系统 Edge/Chrome（自动探测，也可设 `VIDEREAD_E2E_CHANNEL=msedge`），CI 用 `python -m playwright install --with-deps chromium`；其中 `tests/e2e/test_job_flows_e2e.py` 用可放行桩流水线驱动真实 `videread.web` 进程，覆盖运行中任务硬中断重启恢复为已取消、SSE 实时日志与断线后退化快照轮询收敛，以及单份 Markdown 与批量 ZIP 导出下载。联网集成用例标记 `network`，默认被 `pyproject.toml` 的 `-m 'not network and not e2e'` 排除：
 
 ```powershell
 pytest -m network -v   # 2 条：元信息抓取 + 完整流水线（后者需 VIDEREAD_NETWORK_E2E=1 且配真实密钥，会产生 ASR / LLM 费用）
 ```
 
-CI 在 `.github/workflows/ci.yml`：Python 3.11 / 3.13 / 3.14（Linux）与 3.13（Windows）跑 ruff、mypy、pytest，另有前端 node:test 任务；联网用例在 `.github/workflows/integration.yml` 手动触发。可选本地钩子见 `.pre-commit-config.yaml`。
+CI 在 `.github/workflows/ci.yml`：Python 3.11 / 3.13 / 3.14（Linux）与 3.13（Windows）跑 ruff、mypy、pytest（带覆盖率门禁），另有前端 node:test 与 `tsc --checkJs` 类型检查、bandit + pip-audit 安全任务和 Playwright 浏览器 E2E 任务；联网用例在 `.github/workflows/integration.yml` 手动触发，并每晚自动跑一次非付费元信息用例（网络抖动重跑 1 次，JUnit 报告上传为 `network-junit` 产物便于追踪偶发失败）。可选本地钩子见 `.pre-commit-config.yaml`。
 
 ---
 
