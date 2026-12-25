@@ -11,6 +11,7 @@ import os
 import socket
 import subprocess
 import sys
+import sysconfig
 import time
 import zipfile
 from http.client import HTTPConnection
@@ -49,11 +50,20 @@ def _http_get(port: int, path: str) -> tuple[int, dict[str, str], str]:
 
 
 def test_console_scripts_respond_to_help():
-    scripts_dir = Path(sys.executable).parent
+    # venv 中脚本与 python 同级（Windows Scripts / POSIX bin）；系统级 Python
+    # （如 GitHub Actions windows runner）则装在 sysconfig 的 scripts 目录下。
+    scripts_dir = Path(sysconfig.get_path("scripts"))
+    exe_dir = Path(sys.executable).parent
+    folders = list(dict.fromkeys((scripts_dir, exe_dir, exe_dir / "Scripts")))
     expected = {"videread": "--mode", "videread-web": "--port"}
     for name, flag in expected.items():
         exe = next(
-            (p for p in (scripts_dir / f"{name}.exe", scripts_dir / name) if p.is_file()),
+            (
+                p
+                for folder in folders
+                for p in (folder / f"{name}.exe", folder / name)
+                if p.is_file()
+            ),
             None,
         )
         assert exe is not None, f"未找到控制台脚本 {name}（需要先 pip install -e .）"
