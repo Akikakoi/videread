@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import tempfile
+from html.parser import HTMLParser
 from pathlib import Path
 
 from hypothesis import given, settings
@@ -243,3 +244,140 @@ def test_sanitize_strips_dangerous_html_and_is_idempotent(
 
     again, _ = writer.sanitize_section_html(cleaned, allowed_ids, {"callout", "keyline"})
     assert again == cleaned
+
+
+# ------------------------------------------------------------------ XSS 模糊测试
+
+_FORBIDDEN_TAGS = frozenset({
+    "script", "iframe", "object", "embed", "form", "input", "button",
+    "textarea", "select", "meta", "link", "base", "foreignobject",
+    "set", "animate", "animatecolor", "animatemotion", "animatetransform",
+})
+
+# 经典黑名单绕过 / 解析器差异 / 实体与控制字符混淆向量
+_SEED_VECTORS = (
+    '<img src=x onerror=alert(1)>',
+    '<img src="x"onerror=alert(1)>',
+    "<img src='x' onerror='alert(1)' />",
+    "<img/src=x/onerror=alert(1)>",
+    '<svg/onload=alert(1)>',
+    '<svg onload="alert(1)"></svg>',
+    '<a href="javascript:alert(1)">click</a>',
+    '<a href="java&#x09;script:alert(1)">x</a>',
+    '<a href="&#106;avascript:alert(1)">x</a>',
+    '<a href="&#x6a;&#x61;&#x76;&#x61;&#x73;&#x63;&#x72;&#x69;&#x70;&#x74;&#x3a;alert(1)">x</a>',
+    '<a href="\x01\x02javascript:alert(1)">x</a>',
+    '<a href="data:text/html,<script>alert(1)</script>">x</a>',
+    '<scr<script></script>ipt>alert(1)</script>',
+    '<img src=x onerror="alert(1)" alt="ok">',
+    '<div style="background-image:url(javascript:alert(1))">x</div>',
+    '<div style="width:expression(alert(1))">x</div>',
+    '<iframe src="https://evil.example/x"></iframe>',
+    '<base href="//evil.example/">',
+    '<form action="javascript:alert(1)"><button>go</button></form>',
+    '<object data="https://evil.example/x.swf"></object>',
+    '<svg><foreignObject><iframe srcdoc="<script>alert(1)</script>"></iframe></foreignObject></svg>',
+    '<svg><set attributeName="onload" to="alert(1)"/></svg>',
+    '<img src="https://evil.example/track.png" alt="cover">',
+    '<img src="//evil.example/proto.png">',
+)
+
+
+def _mix_case(text: str, bits: list[bool]) -> str:
+    it = iter(bits)
+    return "".join(ch.upper() if next(it, False) else ch.lower() for ch in text)
+
+
+def _entity_encode(value: str, indices: list[int]) -> str:
+    if not value:
+        return value
+    chars = list(value)
+    for pos in sorted({idx % len(chars) for idx in indices}, reverse=True):
+        chars[pos] = f"&#{ord(chars[pos])};"
+    return "".join(chars)
+
+
+@st.composite
+def _mutated_xss_fragments(draw: st.DrawFn) -> str:
+    base = draw(st.sampled_from(_SEED_VECTORS))
+    variant = draw(st.integers(0, 5))
+    text = base
+    if variant in (1, 3, 5):
+        letters = [i for i, ch in enumerate(text) if ch.isalpha()]
+        pick = draw(st.lists(st.integers(0, max(0, len(letters) - 1)), max_size=18))
+        chosen = {letters[i % len(letters)] for i in pick} if letters else set()
+        text = "".join(ch.upper() if i in chosen else ch for i, ch in enumerate(text))
+    if variant in (2, 5):
+        # 在 < 与标签名之间、或标签内部插入 HTML 允许的空白
+        text = text.replace("<", draw(st.sampled_from(["<", "< ", "<\t", "<\n"])), 1)
+        text = text.replace("=", draw(st.sampled_from(["=", " = ", "\t=\n", "=\r"])), 1)
+    if variant in (3, 4):
+        # 把标签名拆开重组（经典 parser differential 手法）
+        tag_inject = draw(st.sampled_from(["</x>", "<script></script>", "<x>", "\x00"]))
+        text = text.replace("script", "scr" + tag_inject + "ipt")
+        text = text.replace("iframe", "ifr" + tag_inject + "ame")
+        text = text.replace("img", "im" + tag_inject + "g")
+    if variant in (4, 5):
+        # 实体编码属性值里的任意位置字符
+        m = re.search(r'="([^"]+)"', text)
+        if m:
+            val = m.group(1)
+            idxs = draw(st.lists(st.integers(0, max(0, len(val) - 1)), min_size=1, max_size=6))
+            encoded = _entity_encode(val, idxs)
+            text = text[: m.start(1)] + encoded + text[m.end(1) :]
+    wrapper = draw(st.sampled_from(["", "<p>", '<div class="callout">', "<span>"]))
+    closer = {"": "", "<p>": "</p>", '<div class="callout">': "</div>", "<span>": "</span>"}[wrapper]
+    return f"{wrapper}<div data-source-units=\"u0001\">前置正文</div>{text}{closer}"
+
+
+class _HtmlSafetyAudit(HTMLParser):
+    """独立于清洗器正则的浏览器语义审计器：解析最终 HTML 并查危险标签/属性。"""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.issues: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._check(tag, attrs)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._check(tag, attrs)
+
+    def _check(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        name = tag.lower()
+        if name in _FORBIDDEN_TAGS:
+            self.issues.append(f"残留危险标签 <{name}>")
+        for key, value in attrs:
+            kl = key.lower()
+            if kl.startswith("on"):
+                self.issues.append(f"残留事件属性 {kl}")
+            # convert_charrefs=True 已完成一次 HTML 实体解码（与浏览器一致），不能重复 unescape
+            norm = re.sub(r"[\s\x00-\x20]+", "", (value or "")).lower()
+            if kl in {"href", "src", "action", "formaction", "xlink:href"} and norm.startswith(
+                ("javascript:", "vbscript:", "data:text/html")
+            ):
+                self.issues.append(f"残留危险链接 {kl}={norm[:30]}")
+            if kl == "style" and any(bad in norm for bad in ("javascript:", "vbscript:", "expression(")):
+                self.issues.append(f"残留危险 style={norm[:40]}")
+            raw_val = (value or "").strip().lower()
+            if (
+                name in {"img", "source", "video", "audio", "track", "image", "use", "feimage"}
+                and kl in {"src", "srcset", "href"}
+                and raw_val.startswith(("http://", "https://", "//"))
+            ):
+                self.issues.append(f"残留外链媒体 {name}[{kl}]={raw_val[:40]}")
+
+
+@settings(max_examples=300, deadline=None)
+@given(_mutated_xss_fragments(), st.randoms())
+def test_fuzz_mutated_xss_vectors_neutralized_and_idempotent(raw: str, _rnd) -> None:
+    cleaned, _ = writer.sanitize_section_html(raw, {"u0001"}, {"callout", "keyline"})
+
+    audit = _HtmlSafetyAudit()
+    audit.feed(cleaned)
+    audit.close()
+    assert not audit.issues, f"清洗后可执行内容未除净 {audit.issues}：\n原输入: {raw!r}\n清洗后: {cleaned!r}"
+
+    # 幂等性：再清洗一次不应继续改变结果（防止「洗一次又拼出新危险结构」）
+    again, _ = writer.sanitize_section_html(cleaned, {"u0001"}, {"callout", "keyline"})
+    assert again == cleaned, f"清洗不幂等：\n一次: {cleaned!r}\n二次: {again!r}"
