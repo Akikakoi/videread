@@ -188,7 +188,9 @@ class Job:
         """请求取消当前任务；返回 False 表示任务已结束，取消无效。
 
         排队中的任务直接置为 cancelled 终态（还没开始跑，无需检查点）；
-        执行中的任务置位事件，由流水线在最近的检查点停止。
+        执行中的任务置位事件，由流水线在最近的检查点停止。无论哪条路径，
+        都在方法内触发一次落盘，避免绕过 JobManager.cancel 直接调用时
+        SQLite 仍存成 queued 导致重启后被恢复执行。
         """
         with self._lock:
             if self.terminal:
@@ -202,8 +204,14 @@ class Job:
                     "cancelled",
                     message="已取消排队任务",
                 )
+                persisted_now = True
             else:
-                self.progress("[取消] 已请求取消，将在最近的检查点停止…")
+                persisted_now = False
+        if not persisted_now:
+            # progress 内部可能只在阶段变化或满 25 行时才落盘；取消请求应立即落库
+            self.progress("[取消] 已请求取消，将在最近的检查点停止…")
+        if self.persist_hook is not None:
+            self.persist_hook()
         return True
 
     def cancel_check(self) -> None:
