@@ -953,7 +953,8 @@ def test_job_subscribe_after_snapshot_only_replays_new_events(tmp_path: Path):
     assert snapshot["logs"] == ["[1/8] 下载 ✓ meta.json"]
     assert snapshot["seq"] > 0
 
-    channel, backlog = job.subscribe(after=snapshot["seq"])
+    channel, backlog, was_terminal = job.subscribe(after=snapshot["seq"])
+    assert was_terminal is False
     assert backlog == []
 
     job.progress("[2/8] 音频处理 ✓ wav")
@@ -1271,6 +1272,42 @@ def test_job_status_and_events_routes(tmp_path: Path, monkeypatch: pytest.Monkey
     assert body["report_url"] == f"/report/{RUN_ID}"
 
     assert missing.status_code == 404
+
+
+def test_event_stream_delivers_done_when_job_finishes_during_backlog_replay(tmp_path: Path):
+    """回归：订阅后、回放 backlog 期间任务进入终态时，SSE 不能提前关闭漏掉 done。"""
+    import asyncio
+
+    from videread.web.app import _event_stream  # noqa: SLF001 - 直接验证 SSE 生成器
+
+    job = jobs.Job(
+        url=URL, mode="standard", no_cache=False, keep_audio=False, out_root=tmp_path
+    )
+    job.progress("[1/8] 下载 ✓ meta.json")
+    orig_subscribe = job.subscribe
+
+    def subscribe_then_finish(after: int = 0):
+        channel, backlog, was_terminal = orig_subscribe(after)
+        # 模拟订阅返回后、生成器回放 backlog 时 worker 刚好跑完（CI 偶发时序）
+        job.run_id = RUN_ID
+        job.exit_code = 0
+        job.finish("done", "done", run_id=RUN_ID, report_url=f"/report/{RUN_ID}")
+        assert was_terminal is False
+        return channel, backlog, was_terminal
+
+    job.subscribe = subscribe_then_finish  # type: ignore[method-assign]
+
+    class _Request:
+        @staticmethod
+        async def is_disconnected() -> bool:
+            return False
+
+    async def _collect() -> str:
+        return "".join([chunk async for chunk in _event_stream(job, _Request())])  # type: ignore[arg-type]
+
+    text = asyncio.run(_collect())
+    assert "event: log" in text
+    assert "event: done" in text
 
 
 def test_web_main_uses_default_out_root(monkeypatch: pytest.MonkeyPatch):

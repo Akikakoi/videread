@@ -139,11 +139,13 @@ async def _event_stream(job: Job, request: Request, after: int = 0):
     `queue.get` 必须走 `asyncio.to_thread`：生成器运行在事件循环线程里，
     直接阻塞会挂住整个服务的其他请求。
     """
-    channel, backlog = job.subscribe(after)
+    channel, backlog, was_terminal = job.subscribe(after)
     try:
         for item in backlog:
             yield _frame(item)
-        if job.terminal:
+        # 只有订阅时刻已终态，终态事件才保证在 backlog（或客户端已持有 after
+        # 之后的快照）。订阅后才完成时终态事件在 channel 里，必须等它到达。
+        if was_terminal:
             return
         while True:
             if await request.is_disconnected():

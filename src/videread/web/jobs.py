@@ -120,12 +120,24 @@ class Job:
         for channel in subscribers:
             channel.put(item)
 
-    def subscribe(self, after: int = 0) -> tuple[queue.Queue, list[Event]]:
-        """注册订阅者并返回其历史回放。
+    def finish(self, state: str, event_type: str, **payload: object) -> None:
+        """在同一临界区里置终态并发出终态事件。
+
+        若先置 state 再 emit，订阅方会看到 `job.terminal` 为真、但终态事件
+        尚未进入订阅队列的中间态，提前关闭 SSE 导致漏掉 `done`。
+        """
+        with self._lock:
+            self.state = state
+            self.finished_at = _now()
+            self.emit(event_type, state=state, **payload)
+
+    def subscribe(self, after: int = 0) -> tuple[queue.Queue, list[Event], bool]:
+        """注册订阅者并返回其历史回放与订阅时刻是否已终态。
 
         `after` 是客户端快照里的 `seq`：回放只含该序号之后的事件，避免与
         快照里已有的日志重复。注册与回放筛选在同一临界区完成，不会漏事件
-        或把回放期间的新事件挤进历史。
+        或把回放期间的新事件挤进历史。第三个返回值用于判断终态事件是否
+        已经在回放里（订阅后才进入终态时，终态事件只会从 channel 到达）。
         """
         channel: queue.Queue = queue.Queue()
         with self._lock:
@@ -135,7 +147,8 @@ class Job:
                 if int(event.get("seq", 0) or 0) > after
             ]
             self._subscribers.append(channel)
-        return channel, backlog
+            was_terminal = self.terminal
+        return channel, backlog, was_terminal
 
     def unsubscribe(self, channel: queue.Queue) -> None:
         with self._lock:
@@ -177,17 +190,20 @@ class Job:
         排队中的任务直接置为 cancelled 终态（还没开始跑，无需检查点）；
         执行中的任务置位事件，由流水线在最近的检查点停止。
         """
-        if self.terminal:
-            return False
-        self.cancel_requested = True
-        self._cancel_event.set()
-        if self.state == "queued":
-            self.exit_code = EXIT_CANCELLED
-            self.state = "cancelled"
-            self.finished_at = _now()
-            self.emit("cancelled", state="cancelled", message="已取消排队任务")
-        else:
-            self.progress("[取消] 已请求取消，将在最近的检查点停止…")
+        with self._lock:
+            if self.terminal:
+                return False
+            self.cancel_requested = True
+            self._cancel_event.set()
+            if self.state == "queued":
+                self.exit_code = EXIT_CANCELLED
+                self.finish(
+                    "cancelled",
+                    "cancelled",
+                    message="已取消排队任务",
+                )
+            else:
+                self.progress("[取消] 已请求取消，将在最近的检查点停止…")
         return True
 
     def cancel_check(self) -> None:
@@ -442,14 +458,12 @@ class JobManager:
             if state == "queued":
                 job.progress("[恢复] 服务重启，任务已从队列恢复，等待执行")
             else:
-                job.state = "cancelled"
                 job.exit_code = EXIT_CANCELLED
                 job.error = "服务重启，任务中断"
                 job.hint = "已完成的阶段产物保留；重新提交同一视频可断点续跑"
-                job.finished_at = _now()
-                job.emit(
+                job.finish(
                     "cancelled",
-                    state="cancelled",
+                    "cancelled",
                     message="服务重启，任务中断；重新提交可断点续跑",
                 )
             self._persist(job)
@@ -604,10 +618,9 @@ class JobManager:
             job.run_id = report.parent.name
             job.report_path = report
             job.exit_code = EXIT_OK
-            self._finish(job, "done")
-            job.emit(
+            job.finish(
                 "done",
-                state="done",
+                "done",
                 run_id=job.run_id,
                 report_url=f"/report/{job.run_id}",
             )
@@ -615,8 +628,7 @@ class JobManager:
         except CancelledError:
             # 取消是独立终态（不是失败）：已落盘产物保留，重新提交可断点续跑
             job.exit_code = EXIT_CANCELLED
-            self._finish(job, "cancelled")
-            job.emit("cancelled", state="cancelled", message="任务已取消")
+            job.finish("cancelled", "cancelled", message="任务已取消")
             self._persist_terminal(job)
         except VidereadError as exc:
             self._fail(job, int(exc.exit_code), str(exc))
@@ -631,22 +643,12 @@ class JobManager:
 
     def _fail(self, job: Job, exit_code: int, error: str, *, hint: str | None = None) -> None:
         """失败出口：文案统一来自 failures，前端不再自己维护一份退出码表。"""
-        job.exit_code = exit_code
-        job.error = error
-        job.hint = hint or failures.hint(exit_code)
-        self._finish(job, "error")
-        job.emit("error", exit_code=exit_code, state="error", message=error, hint=job.hint)
+        with job._lock:  # noqa: SLF001 - 与任务状态/终态事件同一临界区
+            job.exit_code = exit_code
+            job.error = error
+            job.hint = hint or failures.hint(exit_code)
+            job.finish("error", "error", message=error, hint=job.hint)
         self._persist_terminal(job)
-
-    def _finish(self, job: Job, state: str) -> None:
-        """终态收尾：先置状态与事件（订阅者/轮询立即看到终态），再落盘裁剪。
-
-        落盘放在 emit 之后是有意的：SQLite commit 有毫秒级耗时，若夹在
-        「置终态」和「emit 终态」之间，轮询方会看到 state=done 但事件流
-        还没到 done 的窗口（test_web 的 kinds[-1] 断言就是这么被打破的）。
-        """
-        job.state = state
-        job.finished_at = _now()
 
     def _persist_terminal(self, job: Job) -> None:
         """终态落盘 + 终态历史裁剪（在终态事件 emit 之后调用）。"""
