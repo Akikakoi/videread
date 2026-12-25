@@ -89,6 +89,19 @@ def test_export_pdf_builds_headless_command(tmp_path: Path, monkeypatch: pytest.
     assert cmd[-1].startswith("file:///")
 
 
+def test_browser_command_handles_linux_sandbox_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Linux / Docker 下非 setuid 沙箱环境带 --no-sandbox，Windows 保留默认沙箱。"""
+    monkeypatch.setattr(pdf_mod.sys, "platform", "linux")
+    linux_cmd = pdf_mod.browser_command("/usr/bin/chromium", "/tmp/p")
+    assert "--no-sandbox" in linux_cmd
+    assert "--disable-setuid-sandbox" in linux_cmd
+    assert "--disable-dev-shm-usage" in linux_cmd
+
+    monkeypatch.setattr(pdf_mod.sys, "platform", "win32")
+    win_cmd = pdf_mod.browser_command("msedge.exe", "C:/tmp/p")
+    assert "--no-sandbox" not in win_cmd
+
+
 def test_export_pdf_cache_skips_second_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     html = tmp_path / "report.html"
     html.write_text("<html><body>报告</body></html>", encoding="utf-8")

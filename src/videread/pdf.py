@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -62,11 +63,23 @@ def find_browser(settings: Settings | None = None) -> str | None:
 
 
 def browser_command(browser: str, profile: str, *extra: str) -> list[str]:
-    """无头浏览器的公共启动参数；各导出按需追加自己的动作参数。"""
+    """无头浏览器的公共启动参数；各导出按需追加自己的动作参数。
+
+    Linux（CI / Docker / 直接指定 Playwright Chromium）常缺 setuid sandbox
+    权限，浏览器会因 SUID 沙箱直接退出（退出码 -5）；报告 HTML 本身已经过
+    XSS 清洗且自包含，非 Windows 平台按无头导出惯例关闭沙箱并禁用 /dev/shm
+    共享内存，Windows 保留默认沙箱。
+    """
+    sandbox_flags = [] if sys.platform == "win32" else [
+        "--no-sandbox",
+        "--disable-setuid-sandbox",
+    ]
     return [
         browser,
         "--headless",
         "--disable-gpu",
+        "--disable-dev-shm-usage",
+        *sandbox_flags,
         "--no-first-run",
         "--no-default-browser-check",
         f"--user-data-dir={profile}",
