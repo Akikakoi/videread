@@ -1,0 +1,30 @@
+name: Security (weekly bandit · pip-audit)
+
+# 依赖漏洞每天都在披露：即使仓库没 push，也要每周定时扫一遍。
+# 每次 push 的扫描仍由 ci.yml 的 security job 承担。
+on:
+  schedule:
+    - cron: "37 2 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install package and security tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]" bandit pip-audit
+      - name: Bandit medium/high findings
+        run: bandit -q -r src -ll
+      - name: Dependency vulnerability audit
+        run: pip-audit --skip-editable

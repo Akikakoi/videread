@@ -1,0 +1,57 @@
+name: Mutation (weekly mutmut)
+
+# 变异测试耗时明显长于普通离线套件，不进每次 push 门禁；
+# 每周六 03:23 UTC（北京时间 11:23）跑一次，也支持 Actions 页面手动触发。
+on:
+  schedule:
+    - cron: "23 3 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mutmut:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install package with mutation tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,mutation]"
+      - name: Run mutmut on core modules
+        run: python -m mutmut run --max-children 4
+      - name: Check mutation score floor (>= 80%)
+        run: |
+          python -m mutmut export-cicd-stats
+          mkdir -p reports
+          python -m mutmut results > reports/mutmut-results.txt || true
+          python - <<'PY'
+          import json
+          import sys
+
+          with open(".mutants/mutmut-cicd-stats.json", encoding="utf-8") as fp:
+              s = json.load(fp)
+          tested = s["total"] - s["skipped"]
+          score = 100 * (s["killed"] + s["timeout"]) / max(1, tested)
+          print(
+              f"mutation score={score:.2f}% killed={s['killed']} "
+              f"survived={s['survived']} timeout={s['timeout']} total={s['total']}"
+          )
+          if score < 80.0:
+              sys.exit(f"变异分数 {score:.2f}% 低于 80% 底线（历史基线约 87.7%）")
+          PY
+      - name: Upload mutation stats and survivors
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutmut-report
+          path: |
+            .mutants/mutmut-cicd-stats.json
+            reports/mutmut-results.txt
+          if-no-files-found: warn

@@ -1,0 +1,23 @@
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "03:40"
+    open-pull-requests-limit: 5
+    groups:
+      # minor / patch 合并成一个 PR 减少噪音；major 仍单独提 PR 供人工评审
+      python-minor-patch:
+        update-types: ["minor", "patch"]
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "03:45"
+    open-pull-requests-limit: 3
+    groups:
+      github-actions:
+        patterns: ["*"]
