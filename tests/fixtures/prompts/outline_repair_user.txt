@@ -1,0 +1,12 @@
+你上一次的输出不可用，错误如下：
+
+LLM 输出不是合法 JSON：Expecting value: line 1 column 1
+
+你上一次的原始输出：
+{"title": "截断的
+
+请重新输出**合法 JSON**，不要输出任何解释文字、不要使用 Markdown 代码块。
+字段与结构必须严格符合下面 schema：
+{"title": str, "subtitle": str, "lead": str, "profile": str,
+ "sections": [{"id": str, "heading": str, "time_range": str,
+               "intent": str, "source_ids": [str]}]}

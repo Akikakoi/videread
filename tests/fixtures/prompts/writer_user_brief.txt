@@ -1,0 +1,23 @@
+本节标题：缓存分层如何降低时延
+本节意图：解释 L1/L2/L3 三层缓存的职责与命中顺序
+本节时间范围：00:00-00:24
+
+本节原始转写：
+## u0001 [00:00-00:12]
+第一块机制是缓存分层。
+
+## u0002 [00:12-00:24]
+命中率大约提升 30%。
+
+可用组件：
+- .brief-branch-group：条件分支；每个直接子元素为一个分支
+- .brief-change：前后变化；内放两个直接子元素（前 / 后），箭头由伪元素生成
+- .brief-open-card：留白卡，内部放段落
+- .brief-case-card：参数算例，内部放段落或列表
+- .brief-fold-card：折角便签，折角由伪元素生成
+- .brief-timeline：<ol class="brief-timeline"><li>…</li></ol>；加 data-layout="alternating" 变中轴交替
+- .brief-facts / .brief-pair：事实条 / 对照，每个直接子元素为一条
+- .brief-dimension-group：维度对照（按子项数自动 1/2/3 列）
+- .brief-table：<table class="brief-table">…</table>；加 data-layout="labels" 为固定四列
+来源绑定属性：<div data-source-units="u0012,u0013"> … </div>
+上列骨架只给出结构与关键 class，未列出的内部细节不要自创 class 名。

@@ -1,0 +1,24 @@
+本节标题：缓存分层如何降低时延
+本节意图：解释 L1/L2/L3 三层缓存的职责与命中顺序
+本节时间范围：00:00-00:24
+
+本节原始转写：
+## u0001 [00:00-00:12]
+第一块机制是缓存分层。
+
+## u0002 [00:12-00:24]
+命中率大约提升 30%。
+
+可用组件：
+- .callout：浅蓝解释框，内部放段落
+- .keyline：浅黄归纳框，用于一句话结论
+- .cards / .comparison / .categories：两列并列；每个直接子元素是一张卡，卡内首行小标题用 <strong>（不要用 <h4>）
+- .categories-detailed：单列分类，必须配 data-tone；卡内小标题用 <strong>
+- .steps：<ol class="steps"><li>…</li></ol>（编号自动生成，不要手写序号）
+- .stats / .tiles：<div class="stats"><div><span class="stat-value">91%</span><span class="stat-label">命中率</span></div></div>
+- .bars：<div class="bars"><div><span>接口 P99</span><span class="bar-track"><span class="bar-fill" style="width:80%"></span></span><span class="bar-value">1200 毫秒</span></div></div>
+- .table-details / .table-compact：表格（明细 / 紧凑）
+- .cycle-map：SVG 循环示意图
+data-tone 取值：默认（蓝青）/ rust / ochre / plum / sage / rose
+来源绑定属性：<div data-source-units="u0012,u0013"> … </div>
+上列骨架只给出结构与关键 class，未列出的内部细节不要自创 class 名。

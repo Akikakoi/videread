@@ -22,7 +22,9 @@ _SECTION_FILE = re.compile(r"^s\d+\.html$")
 _SCRIPT_OR_STYLE = re.compile(
     r"<\s*(script|style)\b[^>]*>.*?(?:<\s*/\s*\1\s*>|$)", re.IGNORECASE | re.DOTALL
 )
-_STRUCTURAL_TAG = re.compile(r"<\s*/?\s*(html|head|body)\b[^>]*>", re.IGNORECASE)
+_STRUCTURAL_TAG = re.compile(
+    r"<\s*/?\s*(html|head|body)\b[^>]*>|<\s*!doctype\b[^>]*>", re.IGNORECASE
+)
 #: 正文里绑定转写单元的属性；写作清洗与问答引用共用同一份解析规则
 SOURCE_UNITS = re.compile(r'data-source-units\s*=\s*"([^"]*)"', re.IGNORECASE)
 _CODE_FENCE = re.compile(r"^\s*```[a-zA-Z]*\s*|\s*```\s*$")
