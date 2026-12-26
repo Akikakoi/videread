@@ -19,5 +19,7 @@ updates:
       time: "03:45"
     open-pull-requests-limit: 3
     groups:
+      # 只有 minor / patch 合并成一个 PR；major 不进分组，单独提 PR 逐个评审
       github-actions:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
