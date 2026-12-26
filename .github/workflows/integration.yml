@@ -20,8 +20,8 @@ jobs:
     env:
       VIDEREAD_NETWORK_E2E: ${{ inputs.run_paid_e2e && '1' || '0' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
           cache: pip
@@ -40,7 +40,7 @@ jobs:
           LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
       - name: Upload network test report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: network-junit
           path: reports/network.xml
